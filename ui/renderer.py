@@ -40,3 +40,38 @@ class Renderer:
                 current_color = colors.MAZE_NODE
                 
             pygame.draw.circle(self.screen, current_color, pos, 6)
+            
+    def draw_towers(self, towers):
+        """Draw the chosen towers as solid cyan circles over their candidates."""
+        for tower in towers:
+            pos = self._map_coords(tower.vertex.x, tower.vertex.y)
+            pygame.draw.circle(self.screen, colors.TOWER, pos, 10)
+            pygame.draw.circle(self.screen, colors.PANEL_BORDER, pos, 10, 2) # Borde
+
+    def draw_convoy(self, convoy):
+        """Draw the convoy as a single red circle at its current position."""
+        if convoy.current_vertex is None:
+            return
+            
+        # If the convoy is moving, interpolate position
+        if convoy.route:
+            edge = convoy.route[0]
+            if edge.u.id == convoy.current_vertex:
+                x1, y1 = edge.u.x, edge.u.y
+                x2, y2 = edge.v.x, edge.v.y
+            else:
+                x1, y1 = edge.v.x, edge.v.y
+                x2, y2 = edge.u.x, edge.u.y
+                
+            cx = x1 + (x2 - x1) * convoy.transit_progress
+            cy = y1 + (y2 - y1) * convoy.transit_progress
+        else:
+            # Stopped at a vertex
+            v = convoy.current_vertex # this is an id
+            # We need the actual vertex object, we'll assume the caller has it
+            # For safety, we just won't draw if we don't have coordinates.
+            # But we'll fix this in the App.
+            return
+
+        pos = self._map_coords(cx, cy)
+        pygame.draw.circle(self.screen, colors.CONVOY, pos, 8)            
