@@ -23,3 +23,15 @@ class TransportOrder:
 
     def __repr__(self):
         return f"TransportOrder({self.mode}, {len(self.soldiers)} soldiers, progress={self.progress:.2f})"
+    
+class HelicopterOrder:
+    def __init__(self, soldiers, origin_vertex, destination_vertex, flight_time):
+        self.soldiers = soldiers
+        self.origin = origin_vertex
+        self.destination = destination_vertex
+        self.flight_time = flight_time
+        self.time_elapsed = 0.0
+        self.status = "flying"
+
+    def is_finished(self):
+        return self.time_elapsed >= self.flight_time
