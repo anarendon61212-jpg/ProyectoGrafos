@@ -15,7 +15,7 @@ class Tower:
         self.reserved_slots = 0
 
     def free_capacity(self):
-        """Cuántos pueden entrar contando a los que vienen en camino."""
+        """How many can enter, counting those already in transit."""
         return self.MAX_SOLDIERS - (len(self.soldiers) + self.reserved_slots)
 
     def can_accept(self, soldier):
@@ -31,7 +31,7 @@ class Tower:
         soldier.tower = self
         soldier.position = self.vertex
         soldier.in_transit = False
-        self.reserved_slots -= 1
+        # NOTA: reserved_slots se resta en la simulación cuando se confirma la reserva, no aquí.
 
     def remove_soldier(self, soldier):
         if soldier not in self.soldiers:
