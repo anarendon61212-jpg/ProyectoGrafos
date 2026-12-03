@@ -12,7 +12,8 @@ from ui.app import App
 
 def main() -> None:
     try:
-        App().run()
+        scenario_path = sys.argv[1] if len(sys.argv) > 1 else None
+        App(scenario_path).run()
     except KeyboardInterrupt:
         pass
     finally:

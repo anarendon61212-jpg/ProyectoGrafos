@@ -178,9 +178,16 @@ class Simulation:
                         edge.rebuild_at = self.current_time + edge.rebuild_time
                         
                 if not order.route:
-                    for soldier in order.soldiers:
-                        order.destination_tower.add_soldier(soldier)
-                    order.destination_tower.reserved_slots -= len(order.soldiers)
+                    if order.destination_tower:
+                        # Convert the reserved slots into occupied slots before
+                        # add_soldier checks capacity for each arriving unit.
+                        order.destination_tower.reserved_slots -= len(order.soldiers)
+                        for soldier in order.soldiers:
+                            order.destination_tower.add_soldier(soldier)
+                    else:
+                        for soldier in order.soldiers:
+                            soldier.position = order.destination_vertex
+                            soldier.in_transit = False
                     self.transit_order.remove(order)
 
     def _get_convoy_position(self):
@@ -308,13 +315,13 @@ class Simulation:
             print(f"Error al comprar: {e}")
             return False
 
-    def request_transport(self, soldiers, destination_tower, mode):
+    def request_transport(self, soldiers, destination, mode):
         """Mueve soldados por tierra."""
         try:
             origin_vertex = soldiers[0].position 
             
             order = create_transport_order(
-                soldiers, origin_vertex, destination_tower, mode, self.elevated
+                soldiers, origin_vertex, destination, mode, self.elevated
             )
             self.transit_order.append(order)
             return True

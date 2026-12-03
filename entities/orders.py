@@ -2,7 +2,7 @@
 
 
 class TransportOrder:
-    def __init__(self, soldiers, route, mode, destination_tower):
+    def __init__(self, soldiers, route, mode, destination_tower, destination_vertex=None):
 
         if mode not in ("walking", "motorcycle"):
             raise ValueError(f"Invalid transport mode: {mode}")
@@ -15,6 +15,7 @@ class TransportOrder:
         self.route = route
         self.mode = mode
         self.destination_tower = destination_tower
+        self.destination_vertex = destination_vertex or destination_tower.vertex
         self.progress = 0.0
         self.status = "moving"
 
