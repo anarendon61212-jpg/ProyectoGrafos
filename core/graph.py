@@ -14,10 +14,11 @@ class Vertex:
 
 
 class ElevatedVertex(Vertex):
-    def __init__(self, vertex_id, x, y, position_type):
+    def __init__(self, vertex_id, x, y, position_type, vigilance_radius=0.0):
         super().__init__(vertex_id, x, y)
         self.type = position_type
         self.is_base = position_type == "Base"
+        self.vigilance_radius = vigilance_radius
 
 
 class MazeVertex(Vertex):

@@ -37,7 +37,7 @@ def _build_elevated(graph_data):
     g = Graph("elevated")
 
     for v in graph_data["vertices"]:
-        g.add_vertex(ElevatedVertex(v["id"], v["x"], v["y"], v["type"]))
+        g.add_vertex(ElevatedVertex(v["id"], v["x"], v["y"], v["type"], vigilance_radius=v.get("vigilance_radius", 0.0)))
 
     for e in graph_data["edges"]:
         bridge_kwargs = {}

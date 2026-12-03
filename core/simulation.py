@@ -7,6 +7,12 @@ from entities.convoy import Convoy
 from systems.economy import Economy
 from entities.helicopter import Helicopter
 from systems.ground_transport import create_transport_order
+from algorithms.mst import kruskal_mst
+from systems.tower_planner import plan_towers
+from entities.towers import Tower
+from core.weights import elevated_walking_time
+from entities.orders import HelicopterOrder
+from systems.air_transport import distribute_soldiers
 
 class Simulation:
     def __init__(self, scenario_data):
@@ -36,6 +42,77 @@ class Simulation:
         self.towers = []
         self.soldiers = []
         self.transit_order = []
+        self.helicopter_flights = []
+        self._plan_initial_towers()
+
+    def _plan_initial_towers(self):
+        """Calcula el MST y elige las torres iniciales (Sección 4)."""
+        tree_edges, _ = kruskal_mst(self.elevated, self.base_id, elevated_walking_time)
+        
+        candidate_ids = []
+        vigilance_radii = {}
+        
+        for vid, vertex in self.elevated.vertices.items():
+            if vertex.type == "Candidate":
+                candidate_ids.append(vid)
+                vigilance_radii[vid] = vertex.vigilance_radius
+                
+        if not candidate_ids:
+            return
+
+        k_max = self.params["K"]
+        d0 = self.params["D0"]
+        
+        chosen_ids, _, _ = plan_towers(
+            elevated_graph=self.elevated,
+            maze_graph=self.maze,
+            base_id=self.base_id,
+            candidate_ids=candidate_ids,
+            vigilance_radii=vigilance_radii,
+            tree_edges=tree_edges,
+            weight_fn=elevated_walking_time,
+            K=k_max,
+            D0=d0
+        )
+        
+        for i, vid in enumerate(chosen_ids):
+            vertex = self.elevated.vertices[vid]
+            tower = Tower(f"T{i+1}", vertex)
+            self.towers.append(tower)
+            
+    def request_helicopter_transport(self, soldiers, destination_vertex):
+        """Inicia un vuelo en helicóptero (Sección 9)."""
+        try:
+            # Validaciones
+            if not self.helicopter.can_fly():
+                raise ValueError("No hay usos disponibles para el helicóptero.")
+                
+            cost = self.helicopter.cost
+            if self.economy.available < cost:
+                raise ValueError("No hay presupuesto para el helicóptero.")
+                
+            if len(soldiers) > 4:
+                raise ValueError("El helicóptero solo puede llevar 4 soldados.")
+                
+            # Cobrar y calcular tiempo
+            self.economy.spent += cost # O usar economy.reserve_funds
+            origin = soldiers[0].position
+            flight_time = self.helicopter.fly(soldiers, origin, destination_vertex)
+            
+            # Marcar soldados en tránsito
+            for soldier in soldiers:
+                if soldier.tower is not None:
+                    soldier.tower.remove_soldier(soldier)
+                soldier.in_transit = True
+                
+            # Crear la orden de vuelo
+            order = HelicopterOrder(soldiers, origin, destination_vertex, flight_time)
+            self.helicopter_flights.append(order)
+            return True
+            
+        except ValueError as e:
+            print(f"Error al enviar helicóptero: {e}")
+            return False
 
     def update(self, dt):
         """Avanza el reloj de la simulación."""
@@ -48,7 +125,24 @@ class Simulation:
         self._update_soldiers(dt)
         self._update_combat(dt)
         self._update_convoy(dt)
+        self._update_helicopter_flights(dt)
         self._check_game_over()
+        
+    def _update_helicopter_flights(self, dt):
+        """Avanza los vuelos de helicóptero."""
+        for flight in list(self.helicopter_flights):
+            flight.time_elapsed += dt
+            
+            if flight.is_finished():
+                _, leftover = distribute_soldiers(
+                    flight.soldiers, flight.destination, self.towers
+                )
+                
+                for soldier in leftover:
+                    soldier.position = self.elevated.vertices[self.base_id]
+                    soldier.in_transit = False
+                    
+                self.helicopter_flights.remove(flight)
 
 
     def _update_bridges(self):
@@ -132,7 +226,6 @@ class Simulation:
                         target.hp -= danio_este_frame
                         if target.hp <= 0:
                             target.hp = 0
-                            # Sumar recompensa a la economía
                             self.economy.add_reward(target.reward)
 
     def _update_convoy(self, dt):
