@@ -16,10 +16,6 @@ def distribute_soldiers(soldiers, current_vertex, available_towers):
         if not leftover:
             break
             
-    for tower in sorted_towers:
-        if not leftover:
-            break
-            
         # Use the tower's own validation method
         while leftover and tower.can_accept(leftover[0]):
             soldier = leftover.pop(0)
