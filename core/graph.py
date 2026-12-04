@@ -37,7 +37,8 @@ class Edge:
 
 
 class ElevatedEdge(Edge):
-    def __init__(self, edge_id, u, v, walking_time, motorcycle_time,  is_bridge=False, max_resistance=None, rebuild_time=None):
+    def __init__(self, edge_id, u, v, walking_time, motorcycle_time, is_bridge=False,
+                 max_resistance=None, rebuild_time=None, rebuild_workers=None):
 
         super().__init__(edge_id, u, v)
 
@@ -51,17 +52,25 @@ class ElevatedEdge(Edge):
 
             if rebuild_time is None or rebuild_time <= 0:
                 raise ValueError("Invalid rebuild time")
+            if rebuild_workers is None:
+                rebuild_workers = 1
+            if not isinstance(rebuild_workers, int) or isinstance(rebuild_workers, bool) or rebuild_workers <= 0:
+                raise ValueError("Invalid rebuild crew size")
 
             self.max_resistance = max_resistance
             self.current_resistance = max_resistance
             self.rebuild_time = rebuild_time
             self.rebuild_at = None
+            self.rebuild_workers = rebuild_workers
+            self.workers_on_rebuild = 0
 
         else:
             self.max_resistance = None
             self.current_resistance = None
             self.rebuild_time = None
             self.rebuild_at = None
+            self.rebuild_workers = 0
+            self.workers_on_rebuild = 0
 
 
 class MazeEdge(Edge):

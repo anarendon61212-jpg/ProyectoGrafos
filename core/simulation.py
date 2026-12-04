@@ -10,9 +10,9 @@ from systems.ground_transport import create_transport_order
 from algorithms.mst import kruskal_mst
 from systems.tower_planner import plan_towers
 from entities.towers import Tower
-from core.weights import elevated_walking_time
+from core.weights import elevated_walking_time, elevated_motorcycle_time
 from entities.orders import HelicopterOrder
-from systems.air_transport import distribute_soldiers
+from systems.air_transport import plan_distribution
 
 class Simulation:
     def __init__(self, scenario_data):
@@ -22,6 +22,8 @@ class Simulation:
         self.base_id = scenario_data["base_id"]
         self.entry_id = scenario_data["entry_id"]
         self.exit_id = scenario_data["exit_id"]
+        self.initial_shortest_path = scenario_data.get("initial_shortest_path", [])
+        self.initial_shortest_time = scenario_data.get("initial_shortest_time", 0.0)
         
         self.current_time = 0.0
         self.is_game_over = False
@@ -43,11 +45,15 @@ class Simulation:
         self.soldiers = []
         self.transit_order = []
         self.helicopter_flights = []
+        self.mst_edges = []
+        self.covered_corridor_ids = set()
+        self.coverage_ratio = 0.0
         self._plan_initial_towers()
 
     def _plan_initial_towers(self):
-        """Calcula el MST y elige las torres iniciales (Sección 4)."""
+        """Build the MST and select the initial tower positions."""
         tree_edges, _ = kruskal_mst(self.elevated, self.base_id, elevated_walking_time)
+        self.mst_edges = tree_edges
         
         candidate_ids = []
         vigilance_radii = {}
@@ -63,7 +69,7 @@ class Simulation:
         k_max = self.params["K"]
         d0 = self.params["D0"]
         
-        chosen_ids, _, _ = plan_towers(
+        chosen_ids, covered_length, total_length = plan_towers(
             elevated_graph=self.elevated,
             maze_graph=self.maze,
             base_id=self.base_id,
@@ -74,48 +80,79 @@ class Simulation:
             K=k_max,
             D0=d0
         )
+        self.coverage_ratio = covered_length / total_length if total_length else 0.0
+        for tower_id in chosen_ids:
+            vertex = self.elevated.vertices[tower_id]
+            radius = vigilance_radii[tower_id]
+            for edge in self.maze.get_all_edges():
+                midpoint_x = (edge.u.x + edge.v.x) / 2.0
+                midpoint_y = (edge.u.y + edge.v.y) / 2.0
+                if math.hypot(midpoint_x - vertex.x, midpoint_y - vertex.y) <= radius:
+                    self.covered_corridor_ids.add(edge.id)
         
         for i, vid in enumerate(chosen_ids):
             vertex = self.elevated.vertices[vid]
-            tower = Tower(f"T{i+1}", vertex)
+            tower = Tower(f"T{i+1}", vertex, self.params.get("tower_height", 0.0))
             self.towers.append(tower)
             
     def request_helicopter_transport(self, soldiers, destination_vertex):
-        """Inicia un vuelo en helicóptero (Sección 9)."""
+        """Start a helicopter transport operation."""
         try:
-            # Validaciones
             if not self.helicopter.can_fly():
                 raise ValueError("No hay usos disponibles para el helicóptero.")
-                
-            cost = self.helicopter.cost
-            if self.economy.available < cost:
-                raise ValueError("No hay presupuesto para el helicóptero.")
-                
-            if len(soldiers) > 4:
+            if not isinstance(soldiers, (list, tuple)) or not soldiers or len(soldiers) > 4:
                 raise ValueError("El helicóptero solo puede llevar 4 soldados.")
-                
-            # Cobrar y calcular tiempo
-            self.economy.spent += cost # O usar economy.reserve_funds
+            if len({id(soldier) for soldier in soldiers}) != len(soldiers):
+                raise ValueError("La lista contiene soldados repetidos.")
+            if any(soldier not in self.soldiers or soldier.in_transit or soldier.position is None
+                   for soldier in soldiers):
+                raise ValueError("Todos los soldados deben estar disponibles en una posición.")
             origin = soldiers[0].position
-            flight_time = self.helicopter.fly(soldiers, origin, destination_vertex)
-            
-            # Marcar soldados en tránsito
+            if not hasattr(origin, "id") or self.elevated.vertices.get(origin.id) is not origin:
+                raise ValueError("El origen debe pertenecer al grafo elevado.")
+            if any(soldier.position is not origin for soldier in soldiers):
+                raise ValueError("Todos los soldados deben estar en la misma posición.")
+            if any(soldier.tower is not None and soldier not in soldier.tower.soldiers
+                   for soldier in soldiers):
+                raise ValueError("La ocupación actual de una torre no coincide con el soldado.")
+            if (not hasattr(destination_vertex, "id")
+                    or self.elevated.vertices.get(destination_vertex.id) is not destination_vertex):
+                raise ValueError("El destino debe pertenecer al grafo elevado.")
+            if origin is destination_vertex:
+                raise ValueError("El origen y el destino del vuelo deben ser distintos.")
+            if self.economy.available < self.helicopter.cost:
+                raise ValueError("No hay presupuesto para el helicóptero.")
+
+            reservations = plan_distribution(soldiers, destination_vertex, self.towers)
+            current_position = destination_vertex
+            distribution_legs = []
+            for tower, count in reservations:
+                leg_time = self.helicopter.flight_duration(current_position, tower.vertex)
+                distribution_legs.append((tower, count, leg_time))
+                current_position = tower.vertex
+            return_time = self.helicopter.flight_duration(
+                current_position, self.elevated.vertices[self.base_id]
+            )
+            flight_time = self.helicopter.flight_duration(origin, destination_vertex)
+            for tower, count in reservations:
+                tower.reserved_slots += count
+            self.helicopter.fly(soldiers, origin, destination_vertex)
             for soldier in soldiers:
                 if soldier.tower is not None:
                     soldier.tower.remove_soldier(soldier)
                 soldier.in_transit = True
-                
-            # Crear la orden de vuelo
-            order = HelicopterOrder(soldiers, origin, destination_vertex, flight_time)
+            self.economy.spent += self.helicopter.cost
+            order = HelicopterOrder(
+                soldiers, origin, destination_vertex, flight_time, distribution_legs, return_time
+            )
             self.helicopter_flights.append(order)
             return True
-            
-        except ValueError as e:
+        except (ValueError, AttributeError, TypeError) as e:
             print(f"Error al enviar helicóptero: {e}")
             return False
 
     def update(self, dt):
-        """Avanza el reloj de la simulación."""
+        """Advance the logical simulation clock."""
         if self.is_game_over:
             return
 
@@ -129,20 +166,52 @@ class Simulation:
         self._check_game_over()
         
     def _update_helicopter_flights(self, dt):
-        """Avanza los vuelos de helicóptero."""
+        """Advance each flight, distribution stop, and return leg."""
         for flight in list(self.helicopter_flights):
-            flight.time_elapsed += dt
-            
-            if flight.is_finished():
-                _, leftover = distribute_soldiers(
-                    flight.soldiers, flight.destination, self.towers
-                )
-                
-                for soldier in leftover:
-                    soldier.position = self.elevated.vertices[self.base_id]
-                    soldier.in_transit = False
-                    
-                self.helicopter_flights.remove(flight)
+            remaining_dt = dt
+            while flight in self.helicopter_flights:
+                needed = max(0.0, flight.current_leg_time - flight.time_elapsed)
+                used = min(remaining_dt, needed)
+                flight.time_elapsed += used
+                remaining_dt -= used
+                if flight.time_elapsed < flight.current_leg_time:
+                    break
+
+                if flight.returning:
+                    for soldier in flight.soldiers:
+                        soldier.position = self.elevated.vertices[self.base_id]
+                        soldier.in_transit = False
+                    flight.status = "finished"
+                    self.helicopter_flights.remove(flight)
+                    break
+
+                if flight.leg_index == -1:
+                    flight.leg_index = 0
+                    flight.segment_origin = flight.destination
+                else:
+                    tower, count, _ = flight.distribution_legs[flight.leg_index]
+                    group = flight.soldiers[:count]
+                    flight.soldiers = flight.soldiers[count:]
+                    tower.reserved_slots -= count
+                    for soldier in group:
+                        tower.add_soldier(soldier)
+                    flight.segment_origin = tower.vertex
+                    flight.leg_index += 1
+
+                if flight.leg_index < len(flight.distribution_legs):
+                    tower, _, leg_time = flight.distribution_legs[flight.leg_index]
+                    flight.segment_destination = tower.vertex
+                    flight.current_leg_time = leg_time
+                    flight.status = "distributing"
+                else:
+                    flight.distribution_complete = True
+                    flight.returning = True
+                    flight.segment_destination = self.elevated.vertices[self.base_id]
+                    flight.current_leg_time = flight.return_time
+                    flight.status = "returning"
+                flight.time_elapsed = 0.0
+                if remaining_dt <= 0 and flight.current_leg_time > 0:
+                    break
 
 
     def _update_bridges(self):
@@ -152,43 +221,76 @@ class Simulation:
                     edge.enabled = True
                     edge.current_resistance = edge.max_resistance
                     edge.rebuild_at = None
+                    edge.workers_on_rebuild = 0
 
     def _update_soldiers(self, dt):
         for order in list(self.transit_order):
-            if order.status != "moving":
-                continue
-            
-            edge = order.route[0]
-            
-            if order.mode == "walking":
-                order.progress += dt / edge.walking_time
-            elif order.mode == "motorcycle":
-                order.progress += dt / edge.motorcycle_time
-            else:
-                raise ValueError(f"Error: {order.mode}")
-            
-            if order.progress >= 1.0:
+            remaining_dt = dt
+            while order in self.transit_order:
+                if not order.route:
+                    if order.status == "waiting":
+                        self._reroute_transport(order)
+                        if order.status == "waiting":
+                            break
+                    else:
+                        self._finish_transport(order)
+                        break
+                edge = order.route[0]
+                if order.progress == 0.0 and not edge.enabled:
+                    self._reroute_transport(order)
+                    if order.status == "waiting" or not order.route:
+                        break
+                    edge = order.route[0]
+
+                order.status = "moving"
+                duration = edge.walking_time if order.mode == "walking" else edge.motorcycle_time
+                time_to_vertex = duration * (1.0 - order.progress)
+                used = min(remaining_dt, time_to_vertex)
+                order.progress += used / duration
+                remaining_dt -= used
+                if order.progress < 1.0:
+                    break
+
                 order.progress = 0.0
+                order.current_vertex = edge.v if edge.u is order.current_vertex else edge.u
                 order.route.pop(0)
-                
-                if (order.mode == "motorcycle" and edge.is_bridge):
+                if order.mode == "motorcycle" and edge.is_bridge:
                     edge.current_resistance -= 1
                     if edge.current_resistance <= 0:
                         edge.enabled = False
                         edge.rebuild_at = self.current_time + edge.rebuild_time
-                        
+                        edge.workers_on_rebuild = edge.rebuild_workers
                 if not order.route:
-                    if order.destination_tower:
-                        # Convert the reserved slots into occupied slots before
-                        # add_soldier checks capacity for each arriving unit.
-                        order.destination_tower.reserved_slots -= len(order.soldiers)
-                        for soldier in order.soldiers:
-                            order.destination_tower.add_soldier(soldier)
-                    else:
-                        for soldier in order.soldiers:
-                            soldier.position = order.destination_vertex
-                            soldier.in_transit = False
-                    self.transit_order.remove(order)
+                    self._finish_transport(order)
+                    break
+                if remaining_dt <= 0:
+                    break
+
+    def _reroute_transport(self, order):
+        dist, prev = dijkstra(
+            self.elevated, order.current_vertex.id,
+            elevated_walking_time if order.mode == "walking" else elevated_motorcycle_time,
+            order.destination_vertex.id,
+        )
+        if dist[order.destination_vertex.id] == float("inf"):
+            order.route = []
+            order.status = "waiting"
+            return
+        order.route = build_path(prev, order.destination_vertex.id)
+        order.status = "moving" if order.route else "waiting"
+
+    def _finish_transport(self, order):
+        if order.destination_tower:
+            order.destination_tower.reserved_slots -= order.reserved_slots
+            order.reserved_slots = 0
+            for soldier in order.soldiers:
+                order.destination_tower.add_soldier(soldier)
+        else:
+            for soldier in order.soldiers:
+                soldier.position = order.destination_vertex
+                soldier.in_transit = False
+        order.status = "finished"
+        self.transit_order.remove(order)
 
     def _get_convoy_position(self):
         if not self.convoy.route:
@@ -228,15 +330,23 @@ class Simulation:
                 if distancia <= rango_efectivo:
                     danio_este_frame = soldier.damage * soldier.frequency * dt
                     
-                    target = self.convoy.get_first_alive()
-                    if target:
-                        target.hp -= danio_este_frame
-                        if target.hp <= 0:
-                            target.hp = 0
-                            self.economy.add_reward(target.reward)
+                    alive = [machine for machine in self.convoy.machines if machine.is_alive()]
+                    if soldier.kind == "artillery":
+                        for target in alive:
+                            self._damage_machine(target, danio_este_frame)
+                    elif alive:
+                        target = min(alive, key=lambda machine: (machine.hp, machine.id))
+                        self._damage_machine(target, danio_este_frame)
+
+    def _damage_machine(self, machine, damage):
+        if not machine.is_alive():
+            return
+        machine.hp = max(0.0, machine.hp - damage)
+        if machine.hp == 0:
+            self.economy.add_reward(machine.reward)
 
     def _update_convoy(self, dt):
-        """Sección 6: Navegación reactiva del convoy."""
+        """Recalculate and advance the convoy's route."""
         if self.convoy.is_defeated():
             return
 
@@ -266,7 +376,7 @@ class Simulation:
                 self.result = "lose"
 
     def _decide_convoy_route(self):
-        """Sección 6: Elegir el mejor camino desde el nodo actual."""
+        """Choose the lowest-cost route from the current vertex."""
         active_soldiers = []
         for tower in self.towers:
             active_soldiers.extend(tower.soldiers)
@@ -303,7 +413,7 @@ class Simulation:
         self.convoy.route = new_route
 
     def buy_soldier(self, kind):
-        """Compra un soldado y lo sitúa en la base."""
+        """Buy a soldier and place it at the base."""
         try:
             self.soldier_counter += 1
             new_id = f"S{self.soldier_counter}"
@@ -316,31 +426,36 @@ class Simulation:
             return False
 
     def request_transport(self, soldiers, destination, mode):
-        """Mueve soldados por tierra."""
+        """Create a validated ground transport order."""
         try:
-            origin_vertex = soldiers[0].position 
-            
+            if not isinstance(soldiers, (list, tuple)) or not soldiers:
+                raise ValueError("Selecciona al menos un soldado.")
+            if any(soldier not in self.soldiers for soldier in soldiers):
+                raise ValueError("El transporte contiene un soldado ajeno a la simulación.")
+            if hasattr(destination, "can_accept") and destination not in self.towers:
+                raise ValueError("La torre de destino no pertenece a esta simulación.")
+            origin_vertex = soldiers[0].position
             order = create_transport_order(
                 soldiers, origin_vertex, destination, mode, self.elevated
             )
             self.transit_order.append(order)
             return True
-        except ValueError as e:
+        except (ValueError, AttributeError, IndexError) as e:
             print(f"Error al transportar: {e}")
             return False
 
 
     def _check_game_over(self):
-        """Sección 11: Condiciones de victoria y derrota."""
+        """Check elimination, escape, and resistance-time outcomes."""
         if self.is_game_over:
             return
 
         if self.convoy.is_defeated():
             self.is_game_over = True
-            self.result = "win"
+            self.result = "win_elimination"
         elif self.convoy.current_vertex == self.exit_id:
             self.is_game_over = True
             self.result = "lose"
         elif self.current_time >= self.params["max_time"]:
             self.is_game_over = True
-            self.result = "win"
+            self.result = "win_resistance"

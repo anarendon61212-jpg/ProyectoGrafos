@@ -1,24 +1,36 @@
-"""Air transport logic.
-Handles distributing soldiers to towers when a helicopter arrives."""
+"""Capacity-aware helicopter distribution planning."""
 import math
 
 
-def distribute_soldiers(soldiers, current_vertex, available_towers):
+def plan_distribution(soldiers, destination, towers):
+    """Reserve as many soldiers as possible, nearest tower first, then by id."""
+    remaining = len(soldiers)
+    reservations = []
+    current = destination
+    unvisited = list(towers)
+    while remaining and unvisited:
+        unvisited.sort(key=lambda tower: (
+            math.hypot(tower.vertex.x - current.x, tower.vertex.y - current.y),
+            str(tower.id),
+        ))
+        tower = unvisited.pop(0)
+        departing = sum(1 for soldier in soldiers if soldier.tower is tower)
+        available = tower.free_capacity() + departing
+        count = min(remaining, available)
+        if count:
+            reservations.append((tower, count))
+            remaining -= count
+            current = tower.vertex
+    return reservations
 
-    sorted_towers = sorted(
-        available_towers,
-        key=lambda t: math.hypot(t.vertex.x - current_vertex.x, t.vertex.y - current_vertex.y)
-    )
 
-    leftover = list(soldiers)
-    
-    for tower in sorted_towers:
-        if not leftover:
-            break
-            
-        # Use the tower's own validation method
-        while leftover and tower.can_accept(leftover[0]):
-            soldier = leftover.pop(0)
+def distribute_soldiers(soldiers, reservations):
+    """Commit previously reserved spaces and return soldiers without a slot."""
+    remaining = list(soldiers)
+    for tower, count in reservations:
+        group = remaining[:count]
+        remaining = remaining[count:]
+        tower.reserved_slots -= count
+        for soldier in group:
             tower.add_soldier(soldier)
-            
-    return len(soldiers) - len(leftover), leftover
+    return remaining

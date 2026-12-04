@@ -18,11 +18,14 @@ class Renderer:
         self.title = pygame.font.SysFont("segoeui", 24, bold=True)
         self.bold = pygame.font.SysFont("segoeui", 16, bold=True)
         self.kind_buttons = {}
+        self.transport_buttons = {}
         self.start_button = pygame.Rect(938, 624, 296, 44)
+        self.load_button = pygame.Rect(0, 0, 0, 0)
         self.elevated_hits = {}
         self.base_hit = None
 
-    def draw(self, simulation, paused, deploy_kind=None, selected_soldier=None, message=""):
+    def draw(self, simulation, paused, deploy_kind=None, selected_soldier=None, message="",
+             selected_mode="walking"):
         self.screen.fill((12, 19, 28))
         self._rounded(self.SCENE, (18, 30, 43), 18)
         self._draw_ground(simulation)
@@ -30,14 +33,19 @@ class Renderer:
         self._draw_convoy(simulation)
         self._draw_elevated(simulation, selected_soldier)
         self._draw_base_soldiers(simulation, selected_soldier)
-        self._draw_panel(simulation, paused, deploy_kind, selected_soldier, message)
+        self._draw_panel(simulation, paused, deploy_kind, selected_soldier, message, selected_mode)
 
     def hit_button(self, point):
         if self.start_button.collidepoint(point):
             return "start"
+        if self.load_button.collidepoint(point):
+            return "load_scenario"
         for kind, rect in self.kind_buttons.items():
             if rect.collidepoint(point):
                 return kind
+        for mode, rect in self.transport_buttons.items():
+            if rect.collidepoint(point):
+                return mode
         return None
 
     def hit_map(self, point):
@@ -58,15 +66,7 @@ class Renderer:
                 round(310 + (x - x0) * 0.24 + (y - y0) * 0.95))
 
     def _project_elevated_ground(self, x, y, simulation):
-        elevated = list(simulation.elevated.vertices.values())
-        maze = list(simulation.maze.vertices.values())
-        ex0, ex1 = min(v.x for v in elevated), max(v.x for v in elevated)
-        ey0, ey1 = min(v.y for v in elevated), max(v.y for v in elevated)
-        mx0, mx1 = min(v.x for v in maze), max(v.x for v in maze)
-        my0, my1 = min(v.y for v in maze), max(v.y for v in maze)
-        gx = mx0 + (x - ex0) / max(1, ex1 - ex0) * (mx1 - mx0)
-        gy = my0 + (y - ey0) / max(1, ey1 - ey0) * (my1 - my0)
-        return self._project_ground(gx, gy, simulation)
+        return self._project_ground(x, y, simulation)
 
     def _draw_ground(self, simulation):
         vertices = list(simulation.maze.vertices.values())
@@ -90,8 +90,12 @@ class Renderer:
             pygame.draw.line(self.screen, (8, 14, 21), (a[0], a[1] + 5), (b[0], b[1] + 5), 15)
             pygame.draw.line(self.screen, (89, 111, 117), a, b, 10)
             pygame.draw.line(self.screen, (156, 172, 169), a, b, 1)
+            if edge.id in simulation.covered_corridor_ids:
+                pygame.draw.line(self.screen, (84, 206, 163), a, b, 4)
             if simulation.convoy.route and edge in simulation.convoy.route:
                 pygame.draw.line(self.screen, (240, 177, 77), a, b, 3)
+            elif edge in simulation.initial_shortest_path:
+                pygame.draw.line(self.screen, (110, 162, 205), a, b, 3)
         for vertex in simulation.maze.vertices.values():
             p = positions[vertex.id]
             color = (111, 224, 174) if vertex.is_entry else (255, 112, 105) if vertex.is_exit else (190, 202, 196)
@@ -117,6 +121,12 @@ class Renderer:
             pygame.draw.line(self.screen, color, a, b, 7 if edge.is_bridge else 4)
             if edge.is_bridge:
                 pygame.draw.line(self.screen, (235, 185, 107), (a[0], a[1] - 5), (b[0], b[1] - 5), 2)
+            if edge.enabled and edge in simulation.mst_edges:
+                pygame.draw.line(self.screen, (218, 196, 117), a, b, 2)
+            if edge.is_bridge and not edge.enabled:
+                midpoint = self._lerp(a, b, 0.5)
+                label = self.small.render(f"R:{edge.workers_on_rebuild}", True, (246, 196, 123))
+                self.screen.blit(label, (midpoint[0] + 4, midpoint[1] - 10))
 
         # Back-to-front draw order lets nearby towers cover the nodes behind them.
         vertices = sorted(simulation.elevated.vertices.values(), key=lambda v: ground[v.id][1])
@@ -138,11 +148,14 @@ class Renderer:
                 for i, soldier in enumerate(tower.soldiers):
                     color = self._soldier_color(soldier.kind)
                     self._unit((rect.left + 8 + i * 9, rect.top - 8), color, 4)
-                if selected_soldier and selected_soldier.tower is tower:
+                selected_units = selected_soldier if isinstance(selected_soldier, (list, tuple, set)) else [selected_soldier]
+                if any(unit is not None and unit.tower is tower for unit in selected_units):
                     pygame.draw.rect(self.screen, (255, 222, 126), rect.inflate(10, 10), 2, border_radius=7)
                 label = f"{tower.id}  {len(tower.soldiers)}/{tower.MAX_SOLDIERS}"
             else:
-                self._diamond(top, (63, 121, 135), (132, 193, 197))
+                candidate = vertex.type == "Candidate"
+                self._diamond(top, (63, 121, 135) if candidate else (67, 80, 91),
+                              (132, 193, 197) if candidate else (112, 132, 142))
                 label = "BASE" if vertex.id == simulation.base_id else vertex.id
                 if vertex.id == simulation.base_id:
                     pygame.draw.circle(self.screen, (250, 201, 91), top, 5)
@@ -153,6 +166,10 @@ class Renderer:
 
         for order in simulation.transit_order:
             if not order.route:
+                if order.status == "waiting" and order.current_vertex is not None:
+                    p = ground[order.current_vertex.id]
+                    self._unit((p[0], p[1] - heights[order.current_vertex.id] - 14),
+                               (235, 203, 116), 5)
                 continue
             current = order.destination_vertex.id
             for edge in reversed(order.route):
@@ -167,6 +184,14 @@ class Renderer:
             for i, _soldier in enumerate(order.soldiers):
                 self._unit((p[0] + i * 10, p[1] - i * 3), self._soldier_color(order.soldiers[i].kind), 5)
 
+        for flight in simulation.helicopter_flights:
+            start, end = flight.segment_origin, flight.segment_destination
+            progress = min(1.0, flight.time_elapsed / max(flight.current_leg_time, 0.001))
+            start_point = self._project_elevated_ground(start.x, start.y, simulation)
+            end_point = self._project_elevated_ground(end.x, end.y, simulation)
+            position = self._lerp(start_point, end_point, progress)
+            pygame.draw.circle(self.screen, (255, 231, 128), position, 8, 2)
+
     def _draw_convoy(self, simulation):
         x, y = self._convoy_position(simulation)
         p = self._project_ground(x, y, simulation)
@@ -177,19 +202,23 @@ class Renderer:
 
     def _draw_base_soldiers(self, simulation, selected_soldier):
         available = [s for s in simulation.soldiers if s.tower is None and not s.in_transit
-                     and s.position is not None and s.position.id == simulation.base_id]
-        if not available:
-            return
-        p = self._project_elevated_ground(simulation.elevated.vertices[simulation.base_id].x,
-                                          simulation.elevated.vertices[simulation.base_id].y, simulation)
-        top = (p[0], p[1] - 54)
-        for i, soldier in enumerate(available):
-            selected = soldier is selected_soldier
-            self._unit((top[0] - 12 + i * 12, top[1] - 24), self._soldier_color(soldier.kind), 5)
-            if selected:
-                pygame.draw.circle(self.screen, (255, 222, 126), (int(top[0] - 12 + i * 12), int(top[1] - 24)), 9, 2)
+                     and s.position is not None]
+        selected_units = selected_soldier if isinstance(selected_soldier, (list, tuple, set)) else [selected_soldier]
+        grouped = {}
+        for soldier in available:
+            grouped.setdefault(soldier.position.id, []).append(soldier)
+        for vertex_id, soldiers in grouped.items():
+            vertex = simulation.elevated.vertices[vertex_id]
+            p = self._project_elevated_ground(vertex.x, vertex.y, simulation)
+            height = 54 if vertex_id == simulation.base_id else 68
+            top = (p[0], p[1] - height)
+            for i, soldier in enumerate(soldiers):
+                position = (top[0] - 12 + i * 12, top[1] - 24)
+                self._unit(position, self._soldier_color(soldier.kind), 5)
+                if any(unit is soldier for unit in selected_units):
+                    pygame.draw.circle(self.screen, (255, 222, 126), position, 9, 2)
 
-    def _draw_panel(self, simulation, paused, deploy_kind, selected_soldier, message):
+    def _draw_panel(self, simulation, paused, deploy_kind, selected_soldier, message, selected_mode):
         self._rounded(self.PANEL, (25, 36, 49), 18)
         self._text("DEFENSA TÁCTICA", self.title, (230, 241, 239), (938, 46))
         self._text(f"PANEL DE MANDO  /  {self.scenario_label}", self.small, (142, 164, 173), (940, 81))
@@ -203,14 +232,16 @@ class Renderer:
                    (166, 187, 190), (938, 184))
         self._text(f"Presupuesto: ${simulation.economy.available:,.0f}", self.small,
                    (166, 187, 190), (938, 205))
+        self._text(f"Cob. {simulation.coverage_ratio:.0%} | Ruta inicial: {simulation.initial_shortest_time:.0f}s", self.small,
+                   (111, 224, 174), (938, 225))
 
-        pygame.draw.line(self.screen, (58, 76, 89), (938, 232), (1234, 232), 1)
-        self._text("COMPRAR Y DESPLEGAR", self.bold, (217, 230, 229), (938, 251))
+        pygame.draw.line(self.screen, (58, 76, 89), (938, 250), (1234, 250), 1)
+        self._text("COMPRAR Y DESPLEGAR", self.bold, (217, 230, 229), (938, 267))
         self._text("Elige un tipo y haz clic en una torre.", self.small,
-                   (148, 170, 177), (938, 275))
+                   (148, 170, 177), (938, 289))
         self.kind_buttons = {}
         for i, kind in enumerate(self.KINDS):
-            rect = pygame.Rect(938, 302 + i * 54, 296, 43)
+            rect = pygame.Rect(938, 314 + i * 54, 296, 43)
             self.kind_buttons[kind] = rect
             active = kind == deploy_kind
             self._rounded(rect, (46, 77, 89) if active else (34, 51, 65), 8)
@@ -221,22 +252,42 @@ class Renderer:
             self._text(f"${SOLDIER_STATS[kind]['cost']}", self.small, (155, 181, 184), (951, rect.y + 24))
             self._unit((1208, rect.y + 21), self._soldier_color(kind), 6)
 
-        pygame.draw.line(self.screen, (58, 76, 89), (938, 475), (1234, 475), 1)
-        self._text("ÓRDENES", self.bold, (217, 230, 229), (938, 494))
+        pygame.draw.line(self.screen, (58, 76, 89), (938, 497), (1234, 497), 1)
+        self._text("ÓRDENES", self.bold, (217, 230, 229), (938, 516))
         if selected_soldier:
-            origin = selected_soldier.tower.id if selected_soldier.tower else "base"
-            hint = f"{selected_soldier.id} desde {origin}: clic en destino"
+            selected_units = selected_soldier if isinstance(selected_soldier, (list, tuple, set)) else [selected_soldier]
+            origin_vertex = selected_units[0].position
+            origin = (selected_units[0].tower.id if selected_units[0].tower else
+                      selected_units[0].position.id if selected_units[0].position else "transit")
+            hint = f"{len(selected_units)} unidad(es) desde {origin}"
+            group_limit = 4 if selected_mode == "helicopter" else 2
+            if origin_vertex is not None and len(selected_units) < group_limit:
+                hint += " (Shift+clic agrega otra)"
         elif deploy_kind:
             hint = "Clic en una torre para desplegar."
         else:
             hint = "Clic en una torre para elegir una unidad."
-        self._text(hint, self.small, (159, 183, 185), (938, 520))
+        self._text(hint, self.small, (159, 183, 185), (938, 542))
         self._text("Clic en torre o base para enviar la unidad.", self.small,
-                   (132, 157, 165), (938, 542))
-        self._text(message[:40], self.small, (250, 196, 106) if message else (132, 157, 165), (938, 571))
-        self.start_button = pygame.Rect(938, 624, 296, 44)
+                   (132, 157, 165), (938, 564))
+        self._text(message[:40], self.small, (250, 196, 106) if message else (132, 157, 165), (938, 588))
+        self.transport_buttons = {}
+        modes = (("walking", "A PIE"), ("motorcycle", "MOTO"), ("helicopter", "HELI"), ("load", "JSON"))
+        widths = (68, 68, 68, 82)
+        x = 938
+        for (mode, label), width in zip(modes, widths):
+            rect = pygame.Rect(x, 605, width, 26)
+            x += width + 5
+            if mode != "load":
+                self.transport_buttons[mode] = rect
+            else:
+                self.load_button = rect
+            active = mode == selected_mode
+            self._rounded(rect, (46, 77, 89) if active else (34, 51, 65), 6)
+            self._text(label, self.small, (223, 236, 232), (rect.x + 8, rect.y + 5))
+        self.start_button = pygame.Rect(938, 646, 296, 38)
         self._rounded(self.start_button, (48, 105, 96) if paused else (110, 67, 61), 9)
-        self._text("REANUDAR" if paused else "PAUSAR", self.bold, (234, 245, 238), (1040, 637))
+        self._text("REANUDAR" if paused else "PAUSAR", self.bold, (234, 245, 238), (1040, 656))
 
     def _convoy_position(self, simulation):
         convoy = simulation.convoy

@@ -20,6 +20,8 @@ class App:
         self.paused = False
         self.deploy_kind = None
         self.selected_soldier = None
+        self.selected_origin_id = None
+        self.transport_mode = "walking"
         self.last_selected_by_tower = {}
         self.message = "Elige una unidad o selecciona un tipo para desplegar."
 
@@ -43,7 +45,11 @@ class App:
                     self.simulation.update(dt)
                     if self.simulation.is_game_over:
                         self.paused = True
-                        self.message = "Defensa exitosa." if self.simulation.result == "win" else "El convoy escapó."
+                        self.message = {
+                            "win_elimination": "Victoria: convoy eliminado.",
+                            "win_resistance": "Victoria: resistencia hasta el límite.",
+                            "lose": "Derrota: el convoy llegó a la salida.",
+                        }.get(self.simulation.result, "Simulación terminada.")
                 self._draw()
         except Exception as error:
             traceback.print_exc()
@@ -73,23 +79,33 @@ class App:
             if event.type == pygame.QUIT:
                 self.running = False
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                self._handle_click(event.pos)
+                self._handle_click(event.pos, getattr(event, "mod", 0))
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_SPACE:
                     self.paused = not self.paused
                 elif event.key == pygame.K_ESCAPE:
                     self.deploy_kind = None
                     self.selected_soldier = None
+                    self.selected_origin_id = None
                     self.message = "Selección cancelada."
 
-    def _handle_click(self, point) -> None:
+    def _handle_click(self, point, modifiers=0) -> None:
         button = self.renderer.hit_button(point)
         if button == "start":
             self.paused = not self.paused
             return
+        if button == "load_scenario":
+            self._choose_scenario()
+            return
+        if button in ("walking", "motorcycle", "helicopter"):
+            self.transport_mode = button
+            self.renderer.selected_mode = button
+            self.message = f"Transporte seleccionado: {button}."
+            return
         if button in ("infantry", "sniper", "artillery"):
             self.deploy_kind = button
             self.selected_soldier = None
+            self.selected_origin_id = None
             names = {"infantry": "Infantería", "sniper": "Francotirador", "artillery": "Artillería"}
             self.message = f"{names[button]}: clic en una torre para desplegar."
             return
@@ -97,32 +113,97 @@ class App:
         vertex_id = self.renderer.hit_map(point)
         if vertex_id is None:
             return
+        if (self.selected_soldier and modifiers & pygame.KMOD_SHIFT
+                and vertex_id == self.selected_origin_id):
+            self._add_selected_soldier(vertex_id)
+            return
         if vertex_id == "base":
             self._click_base()
             return
         self._click_tower(vertex_id)
 
+    def _choose_scenario(self):
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            root.withdraw()
+            filename = filedialog.askopenfilename(
+                title="Selecciona un escenario",
+                filetypes=(("Escenarios JSON", "*.json"), ("Todos los archivos", "*.*")),
+            )
+            root.destroy()
+            if not filename:
+                return
+            scenario = load_scenario(filename)
+            self.scenario_data = scenario
+            self.simulation = Simulation(scenario)
+            self.renderer.scenario_label = Path(filename).stem.replace("_", " ").upper()
+            self.selected_soldier = None
+            self.selected_origin_id = None
+            self.last_selected_by_tower.clear()
+            self.deploy_kind = None
+            self.paused = True
+            self.message = "Escenario cargado. Pulsa reanudar para comenzar."
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            self.message = f"No se pudo cargar el JSON: {error}"
+
+    def _add_selected_soldier(self, vertex_id):
+        selected = self.selected_soldier if isinstance(self.selected_soldier, list) else [self.selected_soldier]
+        limit = 4 if self.transport_mode == "helicopter" else 2
+        if len(selected) >= limit:
+            self.message = f"Este transporte admite como máximo {limit} soldados."
+            return
+        vertex = self.simulation.elevated.vertices[self.simulation.base_id if vertex_id == "base" else vertex_id]
+        available = [soldier for soldier in self.simulation.soldiers
+                     if soldier.position is vertex and not soldier.in_transit and soldier not in selected]
+        if not available:
+            self.message = "No hay otro soldado disponible en esa posición."
+            return
+        selected.append(sorted(available, key=lambda soldier: soldier.id)[0])
+        self.selected_soldier = selected
+        self.message = f"Grupo seleccionado: {len(selected)} soldado(s). Elige destino."
+
+    def _send_selected(self, destination_vertex):
+        soldiers = self.selected_soldier if isinstance(self.selected_soldier, list) else [self.selected_soldier]
+        if self.transport_mode == "helicopter":
+            accepted = self.simulation.request_helicopter_transport(soldiers, destination_vertex)
+        else:
+            mode = "walking" if self.transport_mode == "walking" else "motorcycle"
+            destination = next(
+                (tower for tower in self.simulation.towers if tower.vertex is destination_vertex),
+                destination_vertex,
+            )
+            accepted = self.simulation.request_transport(soldiers, destination, mode)
+        if accepted:
+            self.message = f"Transporte iniciado: {len(soldiers)} soldado(s)."
+            self.selected_soldier = None
+            self.selected_origin_id = None
+        else:
+            self.message = "Orden rechazada: verifica origen, ruta, capacidad y recursos."
+
     def _click_base(self) -> None:
         if self.deploy_kind:
             if self.simulation.buy_soldier(self.deploy_kind):
-                self.selected_soldier = self.simulation.soldiers[-1]
-                self.message = f"{self.selected_soldier.id} listo en la base. Elige una torre."
+                soldier = self.simulation.soldiers[-1]
+                self.selected_soldier = [soldier]
+                self.selected_origin_id = "base"
+                self.message = f"{soldier.id} listo en la base. Elige un destino."
                 self.deploy_kind = None
             else:
                 self.message = "No se pudo comprar: revisa el presupuesto."
             return
 
         if self.selected_soldier:
-            soldier = self.selected_soldier
             base = self.simulation.elevated.vertices[self.simulation.base_id]
-            if soldier.position is not None and soldier.position.id == base.id:
+            selected = self.selected_soldier if isinstance(self.selected_soldier, list) else [self.selected_soldier]
+            if all(soldier.position is not None and soldier.position.id == base.id for soldier in selected):
                 self.selected_soldier = None
+                self.selected_origin_id = None
                 self.message = "Selección cancelada."
-            elif self.simulation.request_transport([soldier], base, "walking"):
-                self.selected_soldier = None
-                self.message = f"Orden enviada: {soldier.id} regresa a la base."
             else:
-                self.message = "No se pudo ordenar el regreso a la base."
+                self._send_selected(base)
             return
         available = [s for s in self.simulation.soldiers if s.tower is None and not s.in_transit
                      and s.position is not None and s.position.id == self.simulation.base_id]
@@ -130,7 +211,8 @@ class App:
             previous = self.last_selected_by_tower.get("base")
             soldier = next((s for s in available if s.id > previous), available[0]) if previous else available[0]
             self.last_selected_by_tower["base"] = soldier.id
-            self.selected_soldier = soldier
+            self.selected_soldier = [soldier]
+            self.selected_origin_id = "base"
             self.message = f"{soldier.id} seleccionada. Clic en una torre de destino."
         else:
             self.message = "La base está vacía. Elige un tipo de unidad primero."
@@ -151,31 +233,35 @@ class App:
                 self.message = f"{soldier.id} va hacia {tower.id}."
             else:
                 self.selected_soldier = soldier
+                self.selected_origin_id = "base"
                 self.message = f"{soldier.id} quedó en la base; no hay ruta o espacio."
             return
 
         if self.selected_soldier:
-            if tower is None:
-                self.message = "Ese nodo no es una torre de destino."
-                return
-            if self.selected_soldier.tower is tower:
+            vertex = self.simulation.elevated.vertices[vertex_id]
+            selected = self.selected_soldier if isinstance(self.selected_soldier, list) else [self.selected_soldier]
+            if all(soldier.position is vertex for soldier in selected):
                 self.selected_soldier = None
+                self.selected_origin_id = None
                 self.message = "Selección cancelada."
                 return
-            soldier = self.selected_soldier
-            if self.simulation.request_transport([soldier], tower, "walking"):
-                self.selected_soldier = None
-                self.message = f"Orden enviada: {soldier.id} hacia {tower.id}."
-            else:
-                self.message = "Orden rechazada: revisa la ruta y los espacios libres."
+            self._send_selected(vertex)
             return
 
         if tower and tower.soldiers:
-            previous = self.last_selected_by_tower.get(tower.id)
-            soldier = next((s for s in tower.soldiers if s.id > previous), tower.soldiers[0]) if previous else tower.soldiers[0]
-            self.last_selected_by_tower[tower.id] = soldier.id
-            self.selected_soldier = soldier
-            self.message = f"{self.selected_soldier.id} seleccionada. Clic en otra torre."
+            available = tower.soldiers
+        else:
+            vertex = self.simulation.elevated.vertices[vertex_id]
+            available = [soldier for soldier in self.simulation.soldiers
+                         if soldier.tower is None and not soldier.in_transit and soldier.position is vertex]
+        if available:
+            selection_key = tower.id if tower else vertex_id
+            previous = self.last_selected_by_tower.get(selection_key)
+            soldier = next((s for s in available if s.id > previous), available[0]) if previous else available[0]
+            self.last_selected_by_tower[selection_key] = soldier.id
+            self.selected_soldier = [soldier]
+            self.selected_origin_id = vertex_id
+            self.message = f"{soldier.id} seleccionada. Clic en destino."
         elif tower:
             self.message = f"{tower.id} no tiene soldados todavía."
         else:
@@ -188,5 +274,6 @@ class App:
             self.deploy_kind,
             self.selected_soldier,
             self.message,
+            self.transport_mode,
         )
         pygame.display.flip()

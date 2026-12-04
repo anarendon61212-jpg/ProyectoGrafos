@@ -16,17 +16,14 @@ def plan_towers(
     distance_on_tree = _distances_on_tree(tree_edges, base_id, weight_fn)
 
     uncovered_edges = {edge.id: edge for edge in maze_graph.get_all_edges()}
-    total_corridor_length = sum(
-        math.hypot(edge.v.x - edge.u.x, edge.v.y - edge.u.y)
-        for edge in maze_graph.get_all_edges()
-    )
+    total_corridor_length = sum(edge.length for edge in maze_graph.get_all_edges())
 
     chosen = []
     covered_length = 0.0
 
     while len(chosen) < K:
         best_id = None
-        best_score = -1.0
+        best_key = None
         best_newly_covered = []
 
         for candidate_id in candidate_ids:
@@ -42,19 +39,19 @@ def plan_towers(
             if not newly_covered:
                 continue
 
-            covered_now = sum(
-                math.hypot(edge.v.x - edge.u.x, edge.v.y - edge.u.y)
-                for edge in newly_covered
-            )
+            covered_now = sum(edge.length for edge in newly_covered)
 
             dist_on_tree = distance_on_tree.get(candidate_id, float("inf"))
             if dist_on_tree == float("inf"):
                 continue
 
-            score = covered_now / ((1.0 + dist_on_tree) / D0)
+            score = covered_now / (1.0 + dist_on_tree / D0)
+            if score <= 0:
+                continue
+            tie_key = (-score, dist_on_tree, str(candidate_id))
 
-            if score > best_score:
-                best_score = score
+            if best_key is None or tie_key < best_key:
+                best_key = tie_key
                 best_id = candidate_id
                 best_newly_covered = newly_covered
 
@@ -62,10 +59,7 @@ def plan_towers(
             break
 
         chosen.append(best_id)
-        covered_length += sum(
-            math.hypot(edge.v.x - edge.u.x, edge.v.y - edge.u.y)
-            for edge in best_newly_covered
-        )
+        covered_length += sum(edge.length for edge in best_newly_covered)
         for edge in best_newly_covered:
             uncovered_edges.pop(edge.id, None)
 

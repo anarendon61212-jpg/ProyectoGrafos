@@ -9,8 +9,9 @@
     "beta": 0.1,
     "K": 5,
     "D0": 10.0,
+    "tower_height": 10.0,
     "budget": 5000,
-    "max_time": 900,
+    "max_time": 300,
     "helicopter_cost": 200,
     "helicopter_speed": 50.0,
     "helicopter_max_uses": 3
@@ -34,8 +35,8 @@
       { "id": "ee5", "u": "E5", "v": "E6", "walking_time": 3.0, "motorcycle_time": 1.5 },
       { "id": "ee6", "u": "E6", "v": "E7", "walking_time": 2.0, "motorcycle_time": 1.0 },
       { "id": "ee7", "u": "E7", "v": "E8", "walking_time": 3.0, "motorcycle_time": 1.5 },
-      { "id": "ee8", "u": "E2", "v": "E5", "walking_time": 3.5, "motorcycle_time": 1.7, "is_bridge": true, "max_resistance": 5, "rebuild_time": 20.0 },
-      { "id": "ee9", "u": "E5", "v": "E7", "walking_time": 2.5, "motorcycle_time": 1.2, "is_bridge": true, "max_resistance": 4, "rebuild_time": 18.0 },
+      { "id": "ee8", "u": "E2", "v": "E5", "walking_time": 3.5, "motorcycle_time": 1.7, "is_bridge": true, "max_resistance": 5, "rebuild_time": 20.0, "rebuild_workers": 2 },
+      { "id": "ee9", "u": "E5", "v": "E7", "walking_time": 2.5, "motorcycle_time": 1.2, "is_bridge": true, "max_resistance": 4, "rebuild_time": 18.0, "rebuild_workers": 1 },
       { "id": "ee10", "u": "E3", "v": "E6", "walking_time": 3.5, "motorcycle_time": 1.7 },
       { "id": "ee11", "u": "E2", "v": "E6", "walking_time": 4.0, "motorcycle_time": 2.0 }
     ]

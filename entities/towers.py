@@ -31,7 +31,7 @@ class Tower:
         soldier.tower = self
         soldier.position = self.vertex
         soldier.in_transit = False
-        # NOTA: reserved_slots se resta en la simulación cuando se confirma la reserva, no aquí.
+        # The simulation releases reserved capacity when this arrival is committed.
 
     def remove_soldier(self, soldier):
         if soldier not in self.soldiers:
