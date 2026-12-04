@@ -1,0 +1,59 @@
+{
+  "metadata": {
+    "name": "Practica - peligro dinamico y transportes",
+    "version": "1.0",
+    "author": "ProyectoGrafos",
+    "description": "Dos rutas para el convoy, una torre junto a la ruta superior y puentes para probar transportes a pie, en moto y en helicoptero."
+  },
+  "params": {
+    "alpha": 1.5,
+    "beta": 0.1,
+    "K": 1,
+    "D0": 10.0,
+    "tower_height": 10.0,
+    "budget": 5000,
+    "max_time": 300,
+    "helicopter_cost": 200,
+    "helicopter_speed": 50.0,
+    "helicopter_max_uses": 3
+  },
+  "motorcycles": { "E1": 2 },
+  "elevated_graph": {
+    "vertices": [
+      { "id": "E1", "x": 100, "y": 270, "type": "Base" },
+      { "id": "E2", "x": 220, "y": 270, "type": "Transit" },
+      { "id": "E3", "x": 340, "y": 280, "type": "Candidate", "vigilance_radius": 80.0 },
+      { "id": "E4", "x": 380, "y": 420, "type": "Heliport" }
+    ],
+    "edges": [
+      { "id": "ee1", "u": "E1", "v": "E2", "walking_time": 2.0, "motorcycle_time": 1.0, "is_bridge": true, "max_resistance": 2, "rebuild_time": 12.0, "rebuild_workers": 1 },
+      { "id": "ee2", "u": "E2", "v": "E3", "walking_time": 2.0, "motorcycle_time": 1.0, "is_bridge": true, "max_resistance": 2, "rebuild_time": 12.0, "rebuild_workers": 1 },
+      { "id": "ee3", "u": "E3", "v": "E4", "walking_time": 2.5, "motorcycle_time": 1.2, "is_bridge": true, "max_resistance": 2, "rebuild_time": 12.0, "rebuild_workers": 1 },
+      { "id": "ee4", "u": "E1", "v": "E3", "walking_time": 6.0, "motorcycle_time": 4.0, "is_bridge": true, "max_resistance": 2, "rebuild_time": 12.0, "rebuild_workers": 1 },
+      { "id": "ee5", "u": "E2", "v": "E4", "walking_time": 5.0, "motorcycle_time": 3.0, "is_bridge": true, "max_resistance": 2, "rebuild_time": 12.0, "rebuild_workers": 1 }
+    ]
+  },
+  "maze_graph": {
+    "vertices": [
+      { "id": "M1", "x": 100, "y": 300, "is_entry": true },
+      { "id": "M2", "x": 220, "y": 300 },
+      { "id": "M3", "x": 340, "y": 300 },
+      { "id": "M4", "x": 460, "y": 300, "is_exit": true },
+      { "id": "M5", "x": 220, "y": 440 },
+      { "id": "M6", "x": 340, "y": 440 }
+    ],
+    "edges": [
+      { "id": "me1", "u": "M1", "v": "M2", "length": 120.0, "speed": 13.2 },
+      { "id": "me2", "u": "M2", "v": "M3", "length": 120.0, "speed": 13.2 },
+      { "id": "me3", "u": "M3", "v": "M4", "length": 120.0, "speed": 13.2 },
+      { "id": "me4", "u": "M2", "v": "M5", "length": 140.0, "speed": 13.2 },
+      { "id": "me5", "u": "M5", "v": "M6", "length": 120.0, "speed": 13.2 },
+      { "id": "me6", "u": "M6", "v": "M4", "length": 184.4, "speed": 13.2 }
+    ]
+  },
+  "convoy": {
+    "tanks": 1,
+    "trucks": 1,
+    "robot_soldiers": 1
+  }
+}

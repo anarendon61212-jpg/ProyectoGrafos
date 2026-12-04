@@ -6,6 +6,7 @@ from systems.danger import danger_map
 from entities.convoy import Convoy
 from systems.economy import Economy
 from entities.helicopter import Helicopter
+from entities.motorcycle import Motorcycle
 from systems.ground_transport import create_transport_order
 from algorithms.mst import kruskal_mst
 from systems.tower_planner import plan_towers
@@ -36,6 +37,13 @@ class Simulation:
             self.params["helicopter_cost"], 
             self.params["helicopter_max_uses"]
         )
+        self.motorcycles = []
+        motorcycle_stock = scenario_data.get("motorcycles", {self.base_id: 1})
+        for vertex_id, count in motorcycle_stock.items():
+            for index in range(count):
+                self.motorcycles.append(Motorcycle(
+                    f"MC-{vertex_id}-{index + 1}", self.elevated.vertices[vertex_id]
+                ))
         self.soldier_counter = 0
         
         self.convoy = Convoy(scenario_data["convoy"])
@@ -45,6 +53,7 @@ class Simulation:
         self.soldiers = []
         self.transit_order = []
         self.helicopter_flights = []
+        self.last_transport_error = None
         self.mst_edges = []
         self.covered_corridor_ids = set()
         self.coverage_ratio = 0.0
@@ -236,7 +245,12 @@ class Simulation:
                         self._finish_transport(order)
                         break
                 edge = order.route[0]
-                if order.progress == 0.0 and not edge.enabled:
+                if not edge.enabled:
+                    # If another motorcycle collapses this bridge while the
+                    # order is crossing it, return the unit to the last node
+                    # reached and calculate a route that avoids the bridge.
+                    # New orders are already filtered by Graph.get_neighbors.
+                    order.progress = 0.0
                     self._reroute_transport(order)
                     if order.status == "waiting" or not order.route:
                         break
@@ -255,7 +269,11 @@ class Simulation:
                 order.current_vertex = edge.v if edge.u is order.current_vertex else edge.u
                 order.route.pop(0)
                 if order.mode == "motorcycle" and edge.is_bridge:
-                    edge.current_resistance -= 1
+                    # Bridge resistance models carried load: each rider on
+                    # the motorcycle consumes one resistance point per bridge
+                    # crossing. A two-soldier motorcycle therefore causes
+                    # visible damage twice as fast as a single-rider trip.
+                    edge.current_resistance = max(0, edge.current_resistance - len(order.soldiers))
                     if edge.current_resistance <= 0:
                         edge.enabled = False
                         edge.rebuild_at = self.current_time + edge.rebuild_time
@@ -275,11 +293,21 @@ class Simulation:
         if dist[order.destination_vertex.id] == float("inf"):
             order.route = []
             order.status = "waiting"
+            order.blocked_by_bridge = True
             return
         order.route = build_path(prev, order.destination_vertex.id)
+        if any(not edge.enabled for edge in order.route):
+            order.route = []
+            order.status = "waiting"
+            order.blocked_by_bridge = True
+            return
+        order.blocked_by_bridge = False
         order.status = "moving" if order.route else "waiting"
 
     def _finish_transport(self, order):
+        if order.motorcycle is not None:
+            order.motorcycle.position = order.destination_vertex
+            order.motorcycle.in_transit = False
         if order.destination_tower:
             order.destination_tower.reserved_slots -= order.reserved_slots
             order.reserved_slots = 0
@@ -321,28 +349,35 @@ class Simulation:
             for soldier in tower.soldiers:
                 if not soldier.can_attack():
                     continue
+
+                soldier.attack_cooldown = max(0.0, soldier.attack_cooldown - dt)
                     
                 tx = tower.vertex.x
                 ty = tower.vertex.y
                 distancia = math.hypot(tx - cx, ty - cy)
                 
                 rango_efectivo = soldier.effective_range(self.params["beta"])
-                if distancia <= rango_efectivo:
-                    danio_este_frame = soldier.damage * soldier.frequency * dt
+                if distancia <= rango_efectivo and soldier.attack_cooldown <= 1e-9:
+                    damage = soldier.damage
                     
                     alive = [machine for machine in self.convoy.machines if machine.is_alive()]
+                    if not alive:
+                        continue
+                    soldier.last_shot_at = self.current_time
                     if soldier.kind == "artillery":
                         for target in alive:
-                            self._damage_machine(target, danio_este_frame)
-                    elif alive:
+                            self._damage_machine(target, damage, (cx, cy))
+                    else:
                         target = min(alive, key=lambda machine: (machine.hp, machine.id))
-                        self._damage_machine(target, danio_este_frame)
+                        self._damage_machine(target, damage, (cx, cy))
+                    soldier.attack_cooldown = 1.0 / soldier.frequency
 
-    def _damage_machine(self, machine, damage):
+    def _damage_machine(self, machine, damage, position=None):
         if not machine.is_alive():
             return
         machine.hp = max(0.0, machine.hp - damage)
         if machine.hp == 0:
+            machine.destroyed_at = position if position is not None else self._get_convoy_position()
             self.economy.add_reward(machine.reward)
 
     def _update_convoy(self, dt):
@@ -374,6 +409,10 @@ class Simulation:
             if self.convoy.current_vertex == self.exit_id:
                 self.is_game_over = True
                 self.result = "lose"
+            else:
+                # Keep only the corridor currently being traversed; the next
+                # update must recalculate danger and choose a fresh route here.
+                self.convoy.route = []
 
     def _decide_convoy_route(self):
         """Choose the lowest-cost route from the current vertex."""
@@ -427,6 +466,7 @@ class Simulation:
 
     def request_transport(self, soldiers, destination, mode):
         """Create a validated ground transport order."""
+        self.last_transport_error = None
         try:
             if not isinstance(soldiers, (list, tuple)) or not soldiers:
                 raise ValueError("Selecciona al menos un soldado.")
@@ -435,14 +475,32 @@ class Simulation:
             if hasattr(destination, "can_accept") and destination not in self.towers:
                 raise ValueError("La torre de destino no pertenece a esta simulación.")
             origin_vertex = soldiers[0].position
+            motorcycle = None
+            if mode == "motorcycle":
+                motorcycle = self.available_motorcycle_at(origin_vertex)
+                if motorcycle is None:
+                    vertex_id = getattr(origin_vertex, "id", "origen")
+                    raise ValueError(f"No hay una moto disponible en {vertex_id}.")
             order = create_transport_order(
                 soldiers, origin_vertex, destination, mode, self.elevated
             )
+            if motorcycle is not None:
+                motorcycle.in_transit = True
+                order.motorcycle = motorcycle
             self.transit_order.append(order)
             return True
         except (ValueError, AttributeError, IndexError) as e:
+            self.last_transport_error = str(e)
             print(f"Error al transportar: {e}")
             return False
+
+    def available_motorcycle_at(self, vertex):
+        return next((motorcycle for motorcycle in self.motorcycles
+                     if not motorcycle.in_transit and motorcycle.position is vertex), None)
+
+    def motorcycle_count_at(self, vertex):
+        return sum(1 for motorcycle in self.motorcycles
+                   if not motorcycle.in_transit and motorcycle.position is vertex)
 
 
     def _check_game_over(self):

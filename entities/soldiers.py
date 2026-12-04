@@ -25,6 +25,8 @@ class Soldier:
         self.tower = None
         self.position = None
         self.in_transit = False
+        self.attack_cooldown = 0.0
+        self.last_shot_at = None
 
     def effective_range(self, beta):
         z = self.tower.height if self.tower is not None else 0.0

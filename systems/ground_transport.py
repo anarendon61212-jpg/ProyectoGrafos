@@ -41,6 +41,11 @@ def create_transport_order(soldiers, origin_vertex, destination, mode, elevated_
     route_edges = build_path(prev, destination_vertex.id)
     if not route_edges:
         raise ValueError(f"No route from {origin_vertex.id} to {destination_vertex.id}")
+    # Keep the transport rule explicit here as well as in Graph.get_neighbors:
+    # neither walking nor motorcycles may be assigned a broken bridge.
+    blocked_edges = [edge.id for edge in route_edges if not edge.enabled]
+    if blocked_edges:
+        raise ValueError(f"Route contains broken bridge(s): {', '.join(blocked_edges)}")
 
     if destination_tower:
         destination_tower.reserved_slots += len(soldiers)

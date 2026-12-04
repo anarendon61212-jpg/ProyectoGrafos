@@ -38,6 +38,7 @@ def load_scenario(path):
         "elevated": elevated,
         "maze": maze,
         "convoy": data["convoy"],
+        "motorcycles": data.get("motorcycles", {base_id: 1}),
         "base_id": base_id,
         "entry_id": entry_id,
         "exit_id": exit_id,
@@ -177,6 +178,16 @@ def _validate_scenario_shape(data):
     for key in ("vertices", "edges"):
         if not isinstance(data["elevated_graph"].get(key), list) or not isinstance(data["maze_graph"].get(key), list):
             raise ValueError(f"Both graphs must contain a '{key}' list.")
+    motorcycles = data.get("motorcycles", {})
+    if not isinstance(motorcycles, dict):
+        raise ValueError("Scenario 'motorcycles' must map elevated vertex ids to counts.")
+    elevated_ids = {vertex.get("id") for vertex in data["elevated_graph"]["vertices"]
+                    if isinstance(vertex, dict)}
+    for vertex_id, count in motorcycles.items():
+        if vertex_id not in elevated_ids:
+            raise ValueError(f"Motorcycle inventory references unknown elevated vertex {vertex_id}.")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError(f"Motorcycle count at {vertex_id} must be a non-negative integer.")
     params = data["params"]
     for key in ("alpha", "beta", "K", "D0", "budget", "max_time",
                 "helicopter_cost", "helicopter_speed", "helicopter_max_uses"):

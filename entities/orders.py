@@ -20,7 +20,9 @@ class TransportOrder:
         self.current_vertex = origin_vertex
         self.progress = 0.0
         self.status = "moving"
+        self.blocked_by_bridge = False
         self.reserved_slots = len(soldiers) if destination_tower else 0
+        self.motorcycle = None
 
     def is_finished(self):
         return self.status == "finished"

@@ -2,6 +2,7 @@
 import pygame
 
 from entities.soldiers import SOLDIER_STATS
+from systems.danger import danger_map
 from ui import colors
 
 
@@ -33,6 +34,8 @@ class Renderer:
         self._draw_convoy(simulation)
         self._draw_elevated(simulation, selected_soldier)
         self._draw_base_soldiers(simulation, selected_soldier)
+        self._draw_shots(simulation)
+        self._draw_legend()
         self._draw_panel(simulation, paused, deploy_kind, selected_soldier, message, selected_mode)
 
     def hit_button(self, point):
@@ -85,6 +88,27 @@ class Renderer:
     def _draw_maze(self, simulation):
         positions = {key: self._project_ground(v.x, v.y, simulation)
                      for key, v in simulation.maze.vertices.items()}
+        active_soldiers = [soldier for tower in simulation.towers for soldier in tower.soldiers]
+        dangers = danger_map(simulation.maze, active_soldiers, simulation.params["beta"])
+        maze_vertices = list(simulation.maze.vertices.values())
+        world_extent = max(max(v.x for v in maze_vertices) - min(v.x for v in maze_vertices),
+                           max(v.y for v in maze_vertices) - min(v.y for v in maze_vertices))
+        for tower in simulation.towers:
+            center = self._project_ground(tower.vertex.x, tower.vertex.y, simulation)
+            radius = tower.vertex.vigilance_radius
+            if 0 < radius <= world_extent:
+                radius_x = round(radius * (1.45 ** 2 + 0.62 ** 2) ** 0.5)
+                radius_y = round(radius * (0.24 ** 2 + 0.95 ** 2) ** 0.5)
+                ring = pygame.Rect(center[0] - radius_x, center[1] - radius_y,
+                                   radius_x * 2, radius_y * 2)
+                pygame.draw.ellipse(self.screen, (54, 125, 108), ring, 1)
+            for soldier in tower.soldiers:
+                shot_range = soldier.effective_range(simulation.params["beta"])
+                radius_x = round(shot_range * (1.45 ** 2 + 0.62 ** 2) ** 0.5)
+                radius_y = round(shot_range * (0.24 ** 2 + 0.95 ** 2) ** 0.5)
+                ring = pygame.Rect(center[0] - radius_x, center[1] - radius_y,
+                                   radius_x * 2, radius_y * 2)
+                pygame.draw.ellipse(self.screen, self._soldier_color(soldier.kind), ring, 1)
         for edge in simulation.maze.get_all_edges():
             a, b = positions[edge.u.id], positions[edge.v.id]
             pygame.draw.line(self.screen, (8, 14, 21), (a[0], a[1] + 5), (b[0], b[1] + 5), 15)
@@ -92,6 +116,18 @@ class Renderer:
             pygame.draw.line(self.screen, (156, 172, 169), a, b, 1)
             if edge.id in simulation.covered_corridor_ids:
                 pygame.draw.line(self.screen, (84, 206, 163), a, b, 4)
+            danger = dangers[edge.id]
+            if danger > 0:
+                intensity = min(1.0, danger / 160.0)
+                danger_color = (round(239 - 25 * intensity),
+                                round(158 - 78 * intensity),
+                                round(77 - 18 * intensity))
+                pygame.draw.line(self.screen, danger_color, a, b, 4)
+                midpoint = self._lerp(a, b, 0.5)
+                badge = self.small.render(f"P={danger:.0f}", True, (255, 229, 207))
+                badge_rect = badge.get_rect(center=(midpoint[0], midpoint[1] - 12))
+                self._rounded(badge_rect.inflate(6, 4), (74, 38, 35), 4)
+                self.screen.blit(badge, badge_rect)
             if simulation.convoy.route and edge in simulation.convoy.route:
                 pygame.draw.line(self.screen, (240, 177, 77), a, b, 3)
             elif edge in simulation.initial_shortest_path:
@@ -112,21 +148,35 @@ class Renderer:
         self.elevated_hits = {}
         self.base_hit = None
 
-        # Bridges and elevated walks sit above the road plane, joining raised decks.
-        for edge in simulation.elevated.get_all_edges():
+        # Keep the complete elevated network visible. Non-MST corridors used
+        # to appear only while a soldier was travelling over them, then vanish
+        # as soon as the order finished. Helicopter flight segments remain
+        # separate and are never drawn as elevated edges.
+        visible_edges = {edge.id: edge for edge in simulation.elevated.get_all_edges()}
+        broken_bridges = []
+        worn_bridges = []
+        edges = sorted(visible_edges.values(),
+                       key=lambda edge: (ground[edge.u.id][1] + ground[edge.v.id][1]) / 2)
+        for edge in edges:
             a0, b0 = ground[edge.u.id], ground[edge.v.id]
             a, b = (a0[0], a0[1] - heights[edge.u.id]), (b0[0], b0[1] - heights[edge.v.id])
-            color = (185, 127, 65) if edge.is_bridge and edge.enabled else (105, 111, 111) if edge.is_bridge else (80, 146, 164)
-            pygame.draw.line(self.screen, (7, 14, 22), (a[0], a[1] + 5), (b[0], b[1] + 5), 10 if edge.is_bridge else 7)
-            pygame.draw.line(self.screen, color, a, b, 7 if edge.is_bridge else 4)
             if edge.is_bridge:
-                pygame.draw.line(self.screen, (235, 185, 107), (a[0], a[1] - 5), (b[0], b[1] - 5), 2)
-            if edge.enabled and edge in simulation.mst_edges:
-                pygame.draw.line(self.screen, (218, 196, 117), a, b, 2)
+                self._draw_walkway(a, b, damaged=not edge.enabled)
+            else:
+                # Regular links stay traversable but do not have bridge
+                # resistance; draw them differently so they cannot be
+                # mistaken for a collapsed (or breakable) bridge.
+                pygame.draw.line(self.screen, (7, 14, 22), (a[0], a[1] + 4),
+                                 (b[0], b[1] + 4), 9)
+                pygame.draw.line(self.screen, (105, 128, 136), a, b, 4)
+                pygame.draw.line(self.screen, (165, 184, 187), a, b, 1)
             if edge.is_bridge and not edge.enabled:
                 midpoint = self._lerp(a, b, 0.5)
-                label = self.small.render(f"R:{edge.workers_on_rebuild}", True, (246, 196, 123))
-                self.screen.blit(label, (midpoint[0] + 4, midpoint[1] - 10))
+                remaining = max(0, edge.rebuild_at - simulation.current_time) if edge.rebuild_at else 0
+                broken_bridges.append((midpoint, remaining))
+            elif edge.is_bridge and edge.current_resistance < edge.max_resistance:
+                midpoint = self._lerp(a, b, 0.5)
+                worn_bridges.append((midpoint, edge.current_resistance, edge.max_resistance))
 
         # Back-to-front draw order lets nearby towers cover the nodes behind them.
         vertices = sorted(simulation.elevated.vertices.values(), key=lambda v: ground[v.id][1])
@@ -134,9 +184,10 @@ class Renderer:
             anchor = ground[vertex.id]
             z = heights[vertex.id]
             top = (anchor[0], anchor[1] - z)
-            pygame.draw.line(self.screen, (29, 65, 75), (anchor[0], anchor[1]), top, 5)
+            self.elevated_hits[vertex.id] = pygame.Rect(top[0] - 22, top[1] - 20, 44, 40)
             if vertex.id in towers:
                 tower = towers[vertex.id]
+                pygame.draw.line(self.screen, (25, 53, 61), (anchor[0], anchor[1]), top, 7)
                 rect = pygame.Rect(top[0] - 18, top[1] - 15, 36, 30)
                 pygame.draw.ellipse(self.screen, (7, 13, 20), (anchor[0] - 23, anchor[1] - 5, 46, 13))
                 pygame.draw.polygon(self.screen, (35, 84, 103), [rect.bottomleft, rect.bottomright,
@@ -151,25 +202,41 @@ class Renderer:
                 selected_units = selected_soldier if isinstance(selected_soldier, (list, tuple, set)) else [selected_soldier]
                 if any(unit is not None and unit.tower is tower for unit in selected_units):
                     pygame.draw.rect(self.screen, (255, 222, 126), rect.inflate(10, 10), 2, border_radius=7)
-                label = f"{tower.id}  {len(tower.soldiers)}/{tower.MAX_SOLDIERS}"
+                label = f"{tower.id}  {len(tower.soldiers)}/{tower.MAX_SOLDIERS} Rv{tower.vertex.vigilance_radius:g}"
+                self._text(label, self.small, (211, 226, 229), (top[0] - 34, top[1] - 29))
+                self._draw_motorcycle_badge((rect.right + 6, rect.bottom + 5),
+                                            simulation.motorcycle_count_at(vertex))
+            elif vertex.id == simulation.base_id:
+                pygame.draw.line(self.screen, (25, 53, 61), (anchor[0], anchor[1]), top, 6)
+                self._draw_platform(top, (66, 103, 111), 34, 20)
+                pygame.draw.circle(self.screen, (250, 201, 91), top, 4)
+                self.base_hit = pygame.Rect(top[0] - 25, top[1] - 24, 50, 48)
+                self._text("BASE", self.small, (236, 219, 164), (top[0] - 17, top[1] - 27))
+                self._draw_motorcycle_badge((top[0] + 19, top[1] + 13),
+                                            simulation.motorcycle_count_at(vertex))
+            elif vertex.type == "Heliport":
+                self._draw_platform(top, (74, 119, 145), 30, 18)
+                pygame.draw.circle(self.screen, (151, 220, 230), top, 4)
+                self._text("HELIPUERTO", self.small, (194, 225, 231), (top[0] - 34, top[1] - 27))
+                self._draw_motorcycle_badge((top[0] + 19, top[1] + 11),
+                                            simulation.motorcycle_count_at(vertex))
             else:
-                candidate = vertex.type == "Candidate"
-                self._diamond(top, (63, 121, 135) if candidate else (67, 80, 91),
-                              (132, 193, 197) if candidate else (112, 132, 142))
-                label = "BASE" if vertex.id == simulation.base_id else vertex.id
-                if vertex.id == simulation.base_id:
-                    pygame.draw.circle(self.screen, (250, 201, 91), top, 5)
-            self.elevated_hits[vertex.id] = pygame.Rect(top[0] - 24, top[1] - 24, 48, 48)
-            if vertex.id == simulation.base_id:
-                self.base_hit = pygame.Rect(top[0] - 30, top[1] - 38, 60, 68)
-            self._text(label, self.small, (211, 226, 229), (top[0] - 22, top[1] - 29))
+                self._draw_platform(top, (75, 111, 116), 22, 12)
+                bike_count = simulation.motorcycle_count_at(vertex)
+                if bike_count:
+                    self._draw_motorcycle_badge((top[0] + 16, top[1] + 7), bike_count)
 
         for order in simulation.transit_order:
             if not order.route:
                 if order.status == "waiting" and order.current_vertex is not None:
                     p = ground[order.current_vertex.id]
+                    if order.motorcycle is not None:
+                        self._draw_motorcycle((p[0], p[1] - heights[order.current_vertex.id] - 9))
                     self._unit((p[0], p[1] - heights[order.current_vertex.id] - 14),
                                (235, 203, 116), 5)
+                    if getattr(order, "blocked_by_bridge", False):
+                        self._text("DETENIDO · PUENTE ROTO", self.small, (255, 170, 140),
+                                   (p[0] + 8, p[1] - heights[order.current_vertex.id] - 31))
                 continue
             current = order.destination_vertex.id
             for edge in reversed(order.route):
@@ -181,24 +248,196 @@ class Renderer:
             a = (a0[0], a0[1] - heights[start_id])
             b = (b0[0], b0[1] - heights[end_id])
             p = self._lerp(a, b, order.progress)
+            if order.motorcycle is not None:
+                self._draw_motorcycle((p[0], p[1] + 4))
             for i, _soldier in enumerate(order.soldiers):
-                self._unit((p[0] + i * 10, p[1] - i * 3), self._soldier_color(order.soldiers[i].kind), 5)
+                rider_offset = -10 if order.motorcycle is not None else 0
+                self._unit((p[0] + i * 10, p[1] - i * 3 + rider_offset),
+                           self._soldier_color(order.soldiers[i].kind), 5)
 
+        # Show the aircraft in flight without drawing its segment or route.
         for flight in simulation.helicopter_flights:
             start, end = flight.segment_origin, flight.segment_destination
             progress = min(1.0, flight.time_elapsed / max(flight.current_leg_time, 0.001))
-            start_point = self._project_elevated_ground(start.x, start.y, simulation)
-            end_point = self._project_elevated_ground(end.x, end.y, simulation)
-            position = self._lerp(start_point, end_point, progress)
-            pygame.draw.circle(self.screen, (255, 231, 128), position, 8, 2)
+            a0 = self._project_elevated_ground(start.x, start.y, simulation)
+            b0 = self._project_elevated_ground(end.x, end.y, simulation)
+            ground_point = self._lerp(a0, b0, progress)
+            self._draw_helicopter((ground_point[0], ground_point[1] - 175))
+
+        # Keep a clear repair marker above towers and units so a collapsed
+        # bridge cannot look like a missing drawing or an unexplained delay.
+        for midpoint, remaining in broken_bridges:
+            x, y = midpoint
+            pygame.draw.line(self.screen, (255, 106, 91), (x - 7, y + 4), (x + 7, y + 18), 3)
+            pygame.draw.line(self.screen, (255, 106, 91), (x + 7, y + 4), (x - 7, y + 18), 3)
+            badge = self.small.render(f"PUENTE ROTO · {remaining:.0f}s", True, (255, 225, 213))
+            badge_rect = badge.get_rect(center=(x, y - 8))
+            self._rounded(badge_rect.inflate(8, 4), (91, 39, 39), 5)
+            self.screen.blit(badge, badge_rect)
+
+        # Show accumulated motorcycle damage before a bridge collapses, so
+        # resistance loss is visible instead of appearing to have no effect.
+        for midpoint, resistance, maximum in worn_bridges:
+            x, y = midpoint
+            badge = self.small.render(f"PUENTE {resistance}/{maximum}", True, (255, 226, 168))
+            badge_rect = badge.get_rect(center=(x, y - 10))
+            self._rounded(badge_rect.inflate(8, 4), (83, 63, 36), 5)
+            self.screen.blit(badge, badge_rect)
+
+
+    def _draw_walkway(self, a, b, damaged=False):
+        """Consistent raised bridge deck with rails, planks and support beams."""
+        deck = (86, 83, 72) if damaged else (151, 106, 63)
+        rail = (128, 120, 99) if damaged else (224, 182, 122)
+        segments = ((0.0, 0.43), (0.57, 1.0)) if damaged else ((0.0, 1.0),)
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = max(1.0, (dx * dx + dy * dy) ** 0.5)
+        nx, ny = -dy / length, dx / length
+        for t0, t1 in segments:
+            left, right = self._lerp(a, b, t0), self._lerp(a, b, t1)
+            pygame.draw.line(self.screen, (7, 14, 22), (left[0], left[1] + 6),
+                             (right[0], right[1] + 6), 13)
+            pygame.draw.line(self.screen, (62, 48, 38), (left[0], left[1] + 3),
+                             (right[0], right[1] + 3), 10)
+            pygame.draw.line(self.screen, deck, left, right, 7)
+            for side in (-1, 1):
+                rail_left = (round(left[0] + nx * side * 5), round(left[1] + ny * side * 5 - 4))
+                rail_right = (round(right[0] + nx * side * 5), round(right[1] + ny * side * 5 - 4))
+                pygame.draw.line(self.screen, rail, rail_left, rail_right, 2)
+            for t in (0.18, 0.38, 0.62, 0.82):
+                if t0 < t < t1:
+                    plank = self._lerp(a, b, t)
+                    across_a = (round(plank[0] + nx * 4), round(plank[1] + ny * 4))
+                    across_b = (round(plank[0] - nx * 4), round(plank[1] - ny * 4))
+                    pygame.draw.line(self.screen, rail, across_a, across_b, 1)
+            for t in (0.28, 0.72):
+                if t0 < t < t1:
+                    support = self._lerp(a, b, t)
+                    pygame.draw.line(self.screen, (65, 51, 40), support,
+                                     (support[0], support[1] + 17), 3)
+
+    def _draw_helicopter(self, center):
+        """Temporary helicopter silhouette; its flight path stays invisible."""
+        x, y = center
+        pygame.draw.ellipse(self.screen, (7, 13, 20), (x - 17, y + 10, 34, 8))
+        pygame.draw.line(self.screen, (207, 218, 212), (x - 22, y - 8), (x + 22, y - 8), 2)
+        pygame.draw.line(self.screen, (207, 218, 212), (x, y - 10), (x, y - 4), 2)
+        pygame.draw.ellipse(self.screen, (63, 163, 147), (x - 11, y - 6, 21, 12))
+        pygame.draw.ellipse(self.screen, (151, 222, 203), (x - 1, y - 5, 9, 8))
+        pygame.draw.line(self.screen, (63, 163, 147), (x + 9, y), (x + 20, y - 5), 3)
+        pygame.draw.line(self.screen, (214, 179, 101), (x + 18, y - 7), (x + 23, y - 3), 2)
+        pygame.draw.line(self.screen, (212, 218, 207), (x - 7, y + 7), (x + 8, y + 7), 2)
+
+    def _draw_motorcycle_badge(self, center, count):
+        x, y = map(int, center)
+        if count <= 0:
+            self._text("M0", self.small, (143, 165, 172), (x - 5, y - 8))
+            return
+        self._draw_motorcycle((x - 4, y))
+        self._text(f"x{count}", self.small, (235, 216, 164), (x + 5, y - 8))
+
+    def _draw_motorcycle(self, center):
+        x, y = map(int, center)
+        pygame.draw.ellipse(self.screen, (7, 13, 20), (x - 10, y + 5, 22, 5))
+        pygame.draw.circle(self.screen, (26, 34, 40), (x - 6, y + 2), 4)
+        pygame.draw.circle(self.screen, (26, 34, 40), (x + 7, y + 2), 4)
+        pygame.draw.circle(self.screen, (193, 201, 192), (x - 6, y + 2), 2, 1)
+        pygame.draw.circle(self.screen, (193, 201, 192), (x + 7, y + 2), 2, 1)
+        pygame.draw.line(self.screen, (223, 171, 82), (x - 6, y + 1), (x, y - 3), 2)
+        pygame.draw.line(self.screen, (223, 171, 82), (x, y - 3), (x + 7, y + 1), 2)
+        pygame.draw.line(self.screen, (223, 171, 82), (x - 1, y - 5), (x + 4, y - 5), 2)
+
+    def _draw_platform(self, center, color, width, height):
+        x, y = center
+        top = [(x, y - height // 2), (x + width // 2, y),
+               (x, y + height // 2), (x - width // 2, y)]
+        side = [(x - width // 2, y), (x, y + height // 2),
+                (x + width // 2, y), (x + width // 2, y + 5),
+                (x, y + height // 2 + 5), (x - width // 2, y + 5)]
+        pygame.draw.polygon(self.screen, (37, 63, 68), side)
+        pygame.draw.polygon(self.screen, color, top)
+        pygame.draw.polygon(self.screen, (149, 190, 184), top, 1)
 
     def _draw_convoy(self, simulation):
         x, y = self._convoy_position(simulation)
         p = self._project_ground(x, y, simulation)
-        pygame.draw.ellipse(self.screen, (5, 12, 18), (p[0] - 24, p[1] + 3, 48, 13))
-        for dx, color in ((-12, (239, 166, 75)), (0, (240, 105, 99)), (12, (106, 218, 172))):
-            self._unit((p[0] + dx, p[1] - 8), color, 6)
-        self._text("CONVOY", self.small, (255, 151, 129), (p[0] - 25, p[1] - 25))
+        machines = simulation.convoy.machines
+        alive_machines = [machine for machine in machines if machine.is_alive()]
+        alive_count = len(alive_machines)
+        pygame.draw.circle(self.screen, (255, 213, 116), p, 7, 1)
+        for index, machine in enumerate(alive_machines):
+            offset_x, offset_y = self._formation_offset(index, len(alive_machines))
+            self._draw_machine(machine, (p[0] + offset_x, p[1] + offset_y))
+        for machine in machines:
+            if machine.is_alive() or machine.destroyed_at is None:
+                continue
+            dead_x, dead_y = machine.destroyed_at
+            wreck_center = self._project_ground(dead_x, dead_y, simulation)
+            offset_x, offset_y = self._formation_offset(machine.formation_slot, len(machines))
+            center = (wreck_center[0] + offset_x, wreck_center[1] + offset_y)
+            self._draw_machine(machine, center, destroyed=True)
+        self._text(f"CONVOY {alive_count}/{len(machines)}", self.small,
+                   (255, 151, 129), (p[0] - 36, p[1] - 39))
+
+    def _draw_shots(self, simulation):
+        target = self._project_ground(*self._convoy_position(simulation), simulation)
+        for tower in simulation.towers:
+            start_ground = self._project_elevated_ground(tower.vertex.x, tower.vertex.y, simulation)
+            start = (start_ground[0], start_ground[1] - 112)
+            for soldier in tower.soldiers:
+                if soldier.last_shot_at is None:
+                    continue
+                age = simulation.current_time - soldier.last_shot_at
+                if 0 <= age <= 0.16:
+                    color = self._soldier_color(soldier.kind)
+                    pygame.draw.line(self.screen, color, start, target, 2)
+                    pygame.draw.circle(self.screen, (255, 236, 177), target, 4, 1)
+
+    @staticmethod
+    def _formation_offset(index, count):
+        columns = min(5, max(1, count))
+        rows = max(1, (count + columns - 1) // columns)
+        row, column = divmod(index, columns)
+        units_in_row = min(columns, count - row * columns)
+        return (round((column - (units_in_row - 1) / 2) * 22),
+                round((row - (rows - 1) / 2) * 22))
+
+    def _draw_machine(self, machine, center, destroyed=False):
+        """Small replaceable vehicle shapes; offsets are visual only."""
+        x, y = center
+        body = (81, 88, 91) if destroyed else {
+            "tank": (171, 135, 80),
+            "truck": (193, 157, 94),
+            "robot": (109, 177, 153),
+        }.get(machine.kind, (200, 200, 200))
+        pygame.draw.ellipse(self.screen, (5, 12, 18), (x - 10, y + 5, 20, 6))
+        if destroyed:
+            pygame.draw.rect(self.screen, (49, 58, 65), pygame.Rect(x - 8, y - 5, 16, 9), border_radius=3)
+            pygame.draw.line(self.screen, (230, 116, 88), (x - 5, y - 3), (x + 5, y + 3), 2)
+            pygame.draw.line(self.screen, (230, 116, 88), (x + 5, y - 3), (x - 5, y + 3), 2)
+            pygame.draw.circle(self.screen, (118, 111, 96), (x + 7, y - 7), 3)
+        elif machine.kind == "tank":
+            pygame.draw.rect(self.screen, body, pygame.Rect(x - 8, y - 4, 16, 8), border_radius=2)
+            pygame.draw.rect(self.screen, (123, 103, 73), pygame.Rect(x - 4, y - 7, 8, 4), border_radius=2)
+            pygame.draw.line(self.screen, (219, 196, 144), (x + 1, y - 5), (x + 8, y - 5), 2)
+            pygame.draw.line(self.screen, (61, 69, 68), (x - 8, y + 4), (x + 8, y + 4), 2)
+        elif machine.kind == "truck":
+            pygame.draw.rect(self.screen, body, pygame.Rect(x - 9, y - 5, 11, 8), border_radius=2)
+            pygame.draw.rect(self.screen, (224, 206, 164), pygame.Rect(x + 2, y - 4, 7, 7), border_radius=2)
+            pygame.draw.circle(self.screen, (47, 55, 61), (x - 5, y + 4), 2)
+            pygame.draw.circle(self.screen, (47, 55, 61), (x + 6, y + 4), 2)
+        else:
+            pygame.draw.circle(self.screen, body, (x, y - 1), 5)
+            pygame.draw.circle(self.screen, (213, 230, 207), (x, y - 7), 3)
+            pygame.draw.line(self.screen, body, (x - 6, y - 1), (x - 9, y + 3), 2)
+            pygame.draw.line(self.screen, body, (x + 6, y - 1), (x + 9, y + 3), 2)
+
+        if not destroyed:
+            bar = pygame.Rect(x - 9, y + 7, 18, 3)
+            pygame.draw.rect(self.screen, (37, 45, 52), bar)
+            fraction = max(0.0, min(1.0, machine.hp / machine.max_hp))
+            hp_color = (107, 219, 153) if fraction > 0.5 else (244, 193, 91) if fraction > 0.25 else (247, 112, 98)
+            pygame.draw.rect(self.screen, hp_color, pygame.Rect(bar.x, bar.y, round(bar.width * fraction), bar.height))
 
     def _draw_base_soldiers(self, simulation, selected_soldier):
         available = [s for s in simulation.soldiers if s.tower is None and not s.in_transit
@@ -225,23 +464,30 @@ class Renderer:
         pygame.draw.line(self.screen, (58, 76, 89), (938, 112), (1234, 112), 1)
 
         self._text("ESTADO", self.bold, (217, 230, 229), (938, 133))
-        state = "PAUSADO" if paused else "EN MARCHA"
-        self._text(f"{state}    {simulation.current_time:05.1f}s", self.font, (250, 196, 106), (938, 159))
+        if simulation.is_game_over:
+            state = "VICTORIA" if simulation.result in ("win_elimination", "win_resistance") else "DERROTA"
+            state_color = (111, 224, 174) if state == "VICTORIA" else (255, 134, 122)
+        else:
+            state = "PAUSADO" if paused else "EN MARCHA"
+            state_color = (250, 196, 106)
+        self._text(f"{state}    {simulation.current_time:05.1f}s", self.font, state_color, (938, 159))
         alive = sum(m.is_alive() for m in simulation.convoy.machines)
-        self._text(f"Convoy: {alive}/{len(simulation.convoy.machines)} unidades", self.small,
+        self._text(f"Convoy: {alive}/{len(simulation.convoy.machines)} máquinas", self.small,
                    (166, 187, 190), (938, 184))
         self._text(f"Presupuesto: ${simulation.economy.available:,.0f}", self.small,
                    (166, 187, 190), (938, 205))
-        self._text(f"Cob. {simulation.coverage_ratio:.0%} | Ruta inicial: {simulation.initial_shortest_time:.0f}s", self.small,
+        metrics = (f"Cob. {simulation.coverage_ratio:.0%} · Ruta {simulation.initial_shortest_time:.0f}s"
+                   f" · Heli {simulation.helicopter.uses_left}/{simulation.helicopter.max_uses}")
+        self._text(self._ellipsize(metrics, self.small, 296), self.small,
                    (111, 224, 174), (938, 225))
 
         pygame.draw.line(self.screen, (58, 76, 89), (938, 250), (1234, 250), 1)
-        self._text("COMPRAR Y DESPLEGAR", self.bold, (217, 230, 229), (938, 267))
-        self._text("Elige un tipo y haz clic en una torre.", self.small,
-                   (148, 170, 177), (938, 289))
+        self._text("COMPRAR Y DESPLEGAR", self.bold, (217, 230, 229), (938, 264))
+        self._text("Pulsa un tipo y luego elige una torre.", self.small,
+                   (148, 170, 177), (938, 285))
         self.kind_buttons = {}
         for i, kind in enumerate(self.KINDS):
-            rect = pygame.Rect(938, 314 + i * 54, 296, 43)
+            rect = pygame.Rect(938, 307 + i * 50, 296, 41)
             self.kind_buttons[kind] = rect
             active = kind == deploy_kind
             self._rounded(rect, (46, 77, 89) if active else (34, 51, 65), 8)
@@ -252,31 +498,44 @@ class Renderer:
             self._text(f"${SOLDIER_STATS[kind]['cost']}", self.small, (155, 181, 184), (951, rect.y + 24))
             self._unit((1208, rect.y + 21), self._soldier_color(kind), 6)
 
-        pygame.draw.line(self.screen, (58, 76, 89), (938, 497), (1234, 497), 1)
-        self._text("ÓRDENES", self.bold, (217, 230, 229), (938, 516))
+        pygame.draw.line(self.screen, (58, 76, 89), (938, 470), (1234, 470), 1)
+        self._text("MOVER UNIDADES", self.bold, (217, 230, 229), (938, 486))
         if selected_soldier:
             selected_units = selected_soldier if isinstance(selected_soldier, (list, tuple, set)) else [selected_soldier]
-            origin_vertex = selected_units[0].position
             origin = (selected_units[0].tower.id if selected_units[0].tower else
                       selected_units[0].position.id if selected_units[0].position else "transit")
-            hint = f"{len(selected_units)} unidad(es) desde {origin}"
-            group_limit = 4 if selected_mode == "helicopter" else 2
-            if origin_vertex is not None and len(selected_units) < group_limit:
-                hint += " (Shift+clic agrega otra)"
+            hint = f"PASO 3 · Destino para {len(selected_units)} unidad(es) desde {origin}."
         elif deploy_kind:
-            hint = "Clic en una torre para desplegar."
+            if selected_mode in ("motorcycle", "helicopter"):
+                hint = "PASO 2 · Compra en BASE; Shift+clic agrega pasajeros."
+            else:
+                hint = "PASO 2 · Clic en una torre para comprar y enviar."
         else:
-            hint = "Clic en una torre para elegir una unidad."
-        self._text(hint, self.small, (159, 183, 185), (938, 542))
-        self._text("Clic en torre o base para enviar la unidad.", self.small,
-                   (132, 157, 165), (938, 564))
-        self._text(message[:40], self.small, (250, 196, 106) if message else (132, 157, 165), (938, 588))
+            hint = "PASO 1 · Elige un tipo o un soldado en el mapa."
+        self._text(self._ellipsize(hint, self.small, 296), self.small,
+                   (159, 183, 185), (938, 509))
+        origin_vertex = (selected_units[0].position if selected_soldier and selected_units
+                         else simulation.elevated.vertices[simulation.base_id])
+        motorcycle_count = simulation.motorcycle_count_at(origin_vertex)
+        mode_help = {
+            "walking": "A pie: mueve 1 soldado por orden.",
+            "motorcycle": f"Moto: 2 plazas · {motorcycle_count} aquí · Shift+clic agrupa.",
+            "helicopter": (f"Heli: máx. 4 · ${simulation.helicopter.cost}/vuelo · "
+                           f"usos {simulation.helicopter.uses_left}/{simulation.helicopter.max_uses}."),
+        }.get(selected_mode, "")
+        self._text(self._ellipsize(mode_help, self.small, 296), self.small,
+                   (132, 157, 165), (938, 532))
+        feedback = pygame.Rect(934, 554, 304, 43)
+        self._rounded(feedback, (18, 29, 40), 7)
+        for i, line in enumerate(self._wrap_text(message, self.small, 280, 2)):
+            self._text(line, self.small, (250, 196, 106) if message else (132, 157, 165),
+                       (946, 559 + 16 * i))
         self.transport_buttons = {}
-        modes = (("walking", "A PIE"), ("motorcycle", "MOTO"), ("helicopter", "HELI"), ("load", "JSON"))
-        widths = (68, 68, 68, 82)
+        modes = (("walking", "A PIE"), ("motorcycle", "MOTO"), ("helicopter", "HELI"), ("load", "ABRIR JSON"))
+        widths = (60, 60, 65, 91)
         x = 938
         for (mode, label), width in zip(modes, widths):
-            rect = pygame.Rect(x, 605, width, 26)
+            rect = pygame.Rect(x, 606, width, 28)
             x += width + 5
             if mode != "load":
                 self.transport_buttons[mode] = rect
@@ -284,10 +543,60 @@ class Renderer:
                 self.load_button = rect
             active = mode == selected_mode
             self._rounded(rect, (46, 77, 89) if active else (34, 51, 65), 6)
-            self._text(label, self.small, (223, 236, 232), (rect.x + 8, rect.y + 5))
-        self.start_button = pygame.Rect(938, 646, 296, 38)
+            label_image = self.small.render(label, True, (223, 236, 232))
+            self.screen.blit(label_image, label_image.get_rect(center=rect.center))
+        self.start_button = pygame.Rect(938, 650, 296, 36)
         self._rounded(self.start_button, (48, 105, 96) if paused else (110, 67, 61), 9)
-        self._text("REANUDAR" if paused else "PAUSAR", self.bold, (234, 245, 238), (1040, 656))
+        label = "REANUDAR" if paused else "PAUSAR SIMULACIÓN"
+        label_image = self.bold.render(label, True, (234, 245, 238))
+        self.screen.blit(label_image, label_image.get_rect(center=self.start_button.center))
+
+    def _draw_legend(self):
+        rect = pygame.Rect(42, 42, 286, 106)
+        self._rounded(rect, (13, 23, 34), 9)
+        self._text("CLAVES DEL MAPA", self.small, (164, 184, 190), (54, 48))
+        items = (("Red torres (MST)", (151, 106, 63)),
+                 ("Corredores convoy", (89, 111, 117)),
+                 ("Radio torre Rv", (54, 125, 108)), ("Vigilado", (84, 206, 163)),
+                 ("Peligro activo", (223, 91, 59)), ("Ruta convoy", (240, 177, 77)),
+                 ("Ruta inicial", (110, 162, 205)), ("Alcance disparo", (225, 230, 205)))
+        for i, (label, color) in enumerate(items):
+            col, row = i % 2, i // 2
+            x, y = 55 + col * 137, 69 + row * 18
+            if label == "Radio torre Rv":
+                pygame.draw.ellipse(self.screen, color, (x, y + 2, 18, 10), 1)
+            elif label == "Alcance disparo":
+                pygame.draw.ellipse(self.screen, color, (x, y + 2, 18, 10), 1)
+            else:
+                pygame.draw.line(self.screen, color, (x, y + 7), (x + 19, y + 7), 3)
+            self._text(label, self.small, (213, 226, 229), (x + 25, y))
+
+    @staticmethod
+    def _ellipsize(text, font, max_width):
+        if font.size(text)[0] <= max_width:
+            return text
+        suffix = "…"
+        while text and font.size(text + suffix)[0] > max_width:
+            text = text[:-1]
+        return text.rstrip() + suffix
+
+    def _wrap_text(self, text, font, max_width, max_lines):
+        words = text.split()
+        lines = []
+        line = ""
+        for word in words:
+            candidate = f"{line} {word}".strip()
+            if line and font.size(candidate)[0] > max_width:
+                lines.append(line)
+                line = word
+            else:
+                line = candidate
+        if line:
+            lines.append(line)
+        if len(lines) > max_lines:
+            lines = lines[:max_lines]
+            lines[-1] = self._ellipsize(lines[-1], font, max_width)
+        return lines
 
     def _convoy_position(self, simulation):
         convoy = simulation.convoy

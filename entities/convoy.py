@@ -2,6 +2,7 @@ class Machine:
     def __init__(self, machine_id, kind):
         self.id = machine_id
         self.kind = kind
+        self.destroyed_at = None
         
         if kind == "tank":
             self.max_hp = 200
@@ -30,6 +31,8 @@ class Convoy:
             self.machines.append(Machine(f"truck_{i}", "truck"))
         for i in range(convoy_data.get("robot_soldiers", 0)):
             self.machines.append(Machine(f"robot_{i}", "robot"))
+        for index, machine in enumerate(self.machines):
+            machine.formation_slot = index
 
         self.current_vertex = None
         self.previous_vertex = None

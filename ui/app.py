@@ -79,7 +79,7 @@ class App:
             if event.type == pygame.QUIT:
                 self.running = False
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                self._handle_click(event.pos, getattr(event, "mod", 0))
+                self._handle_click(event.pos, pygame.key.get_mods())
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_SPACE:
                     self.paused = not self.paused
@@ -100,7 +100,14 @@ class App:
         if button in ("walking", "motorcycle", "helicopter"):
             self.transport_mode = button
             self.renderer.selected_mode = button
-            self.message = f"Transporte seleccionado: {button}."
+            self.message = {
+                "walking": "A pie: un soldado por orden.",
+                "motorcycle": "Moto: dos plazas. Shift+clic en el origen agrega el segundo soldado.",
+                "helicopter": (
+                    f"Helicóptero: cuatro plazas; Shift+clic agrega pasajeros. "
+                    f"${self.simulation.helicopter.cost}/vuelo, quedan {self.simulation.helicopter.uses_left} usos."
+                ),
+            }[button]
             return
         if button in ("infantry", "sniper", "artillery"):
             self.deploy_kind = button
@@ -144,6 +151,7 @@ class App:
             self.selected_origin_id = None
             self.last_selected_by_tower.clear()
             self.deploy_kind = None
+            self.transport_mode = "walking"
             self.paused = True
             self.message = "Escenario cargado. Pulsa reanudar para comenzar."
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -151,7 +159,9 @@ class App:
 
     def _add_selected_soldier(self, vertex_id):
         selected = self.selected_soldier if isinstance(self.selected_soldier, list) else [self.selected_soldier]
-        limit = 4 if self.transport_mode == "helicopter" else 2
+        # Allow the second passenger to be selected before changing from the
+        # default walking mode to motorcycle.
+        limit = {"walking": 2, "motorcycle": 2, "helicopter": 4}[self.transport_mode]
         if len(selected) >= limit:
             self.message = f"Este transporte admite como máximo {limit} soldados."
             return
@@ -163,25 +173,45 @@ class App:
             return
         selected.append(sorted(available, key=lambda soldier: soldier.id)[0])
         self.selected_soldier = selected
-        self.message = f"Grupo seleccionado: {len(selected)} soldado(s). Elige destino."
+        self.message = f"Grupo seleccionado: {len(selected)} soldado(s)."
+        if self.transport_mode == "walking" and len(selected) == 2:
+            self.message += " Elige MOTO o HELI para enviarlos juntos."
+        else:
+            self.message += " Elige transporte y destino."
 
     def _send_selected(self, destination_vertex):
         soldiers = self.selected_soldier if isinstance(self.selected_soldier, list) else [self.selected_soldier]
+        limits = {"walking": 1, "motorcycle": 2, "helicopter": 4}
+        if len(soldiers) > limits[self.transport_mode]:
+            self.message = f"{self.transport_mode.upper()} admite {limits[self.transport_mode]} soldado(s) por orden."
+            return
         if self.transport_mode == "helicopter":
             accepted = self.simulation.request_helicopter_transport(soldiers, destination_vertex)
         else:
             mode = "walking" if self.transport_mode == "walking" else "motorcycle"
+            if mode == "motorcycle" and not self.simulation.available_motorcycle_at(soldiers[0].position):
+                self.message = "No hay una moto disponible en el origen seleccionado."
+                return
             destination = next(
                 (tower for tower in self.simulation.towers if tower.vertex is destination_vertex),
                 destination_vertex,
             )
             accepted = self.simulation.request_transport(soldiers, destination, mode)
         if accepted:
-            self.message = f"Transporte iniciado: {len(soldiers)} soldado(s)."
+            mode_name = {"walking": "a pie", "motorcycle": "en moto", "helicopter": "en helicóptero"}[self.transport_mode]
+            target = next((tower.id for tower in self.simulation.towers
+                           if tower.vertex is destination_vertex), destination_vertex.id)
+            self.message = f"{len(soldiers)} soldado(s) en camino {mode_name} hacia {target}."
             self.selected_soldier = None
             self.selected_origin_id = None
         else:
-            self.message = "Orden rechazada: verifica origen, ruta, capacidad y recursos."
+            error = getattr(self.simulation, "last_transport_error", None) or ""
+            if "No path from" in error:
+                self.message = "Sin ruta terrestre: un puente roto bloquea el paso. Espera su reconstrucción o usa HELI."
+            elif "capacity" in error.lower() or "capacidad" in error.lower():
+                self.message = "La torre no tiene capacidad libre para todo el grupo."
+            else:
+                self.message = error or "Orden rechazada: verifica origen, ruta y recursos."
 
     def _click_base(self) -> None:
         if self.deploy_kind:
@@ -229,12 +259,13 @@ class App:
                 self.message = "No se pudo comprar: revisa el presupuesto."
                 return
             soldier = self.simulation.soldiers[-1]
-            if self.simulation.request_transport([soldier], tower, "walking"):
-                self.message = f"{soldier.id} va hacia {tower.id}."
-            else:
-                self.selected_soldier = soldier
-                self.selected_origin_id = "base"
-                self.message = f"{soldier.id} quedó en la base; no hay ruta o espacio."
+            self.selected_soldier = [soldier]
+            self.selected_origin_id = "base"
+            if self.transport_mode in ("motorcycle", "helicopter"):
+                self.message = (f"{soldier.id} listo en la base. Shift+clic BASE agrega pasajeros; "
+                                f"clic en {tower.id} envía el grupo.")
+                return
+            self._send_selected(tower.vertex)
             return
 
         if self.selected_soldier:
