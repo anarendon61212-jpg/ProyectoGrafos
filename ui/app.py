@@ -17,7 +17,8 @@ class App:
         pygame.display.set_caption(config.TITLE)
         self.clock = pygame.time.Clock()
         self.running = True
-        self.paused = False
+        self.paused = True
+        self.menu_active = True
         self.deploy_kind = None
         self.selected_soldier = None
         self.selected_origin_id = None
@@ -41,7 +42,7 @@ class App:
             while self.running:
                 dt = min(self.clock.tick(config.FPS) / 1000.0, 0.05)
                 self._handle_events()
-                if not self.paused:
+                if not self.paused and not self.menu_active:
                     self.simulation.update(dt)
                     if self.simulation.is_game_over:
                         self.paused = True
@@ -91,6 +92,36 @@ class App:
 
     def _handle_click(self, point, modifiers=0) -> None:
         button = self.renderer.hit_button(point)
+        if button == "menu_start":
+            self.menu_active = False
+            self.paused = False
+            self.message = "Defensa activa. Elige un tipo de unidad para desplegar."
+            return
+        if button == "menu_load":
+            self._choose_scenario()
+            return
+        if button == "menu_quit":
+            self.running = False
+            return
+        if button == "result_restart":
+            self.simulation = Simulation(self.scenario_data)
+            self.paused = False
+            self.deploy_kind = None
+            self.selected_soldier = None
+            self.selected_origin_id = None
+            self.message = "Nueva partida iniciada."
+            return
+        if button == "result_menu":
+            self.simulation = Simulation(self.scenario_data)
+            self.menu_active = True
+            self.paused = True
+            self.deploy_kind = None
+            self.selected_soldier = None
+            self.selected_origin_id = None
+            self.message = "Elige una opción para continuar."
+            return
+        if self.menu_active or self.simulation.is_game_over:
+            return
         if button == "start":
             self.paused = not self.paused
             return
@@ -306,5 +337,6 @@ class App:
             self.selected_soldier,
             self.message,
             self.transport_mode,
+            self.menu_active,
         )
         pygame.display.flip()

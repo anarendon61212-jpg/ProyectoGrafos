@@ -20,13 +20,15 @@ class Renderer:
         self.bold = pygame.font.SysFont("segoeui", 16, bold=True)
         self.kind_buttons = {}
         self.transport_buttons = {}
+        self.menu_buttons = {}
+        self.result_buttons = {}
         self.start_button = pygame.Rect(938, 624, 296, 44)
         self.load_button = pygame.Rect(0, 0, 0, 0)
         self.elevated_hits = {}
         self.base_hit = None
 
     def draw(self, simulation, paused, deploy_kind=None, selected_soldier=None, message="",
-             selected_mode="walking"):
+             selected_mode="walking", menu_active=False):
         self.screen.fill((12, 19, 28))
         self._rounded(self.SCENE, (18, 30, 43), 18)
         self._draw_ground(simulation)
@@ -37,8 +39,18 @@ class Renderer:
         self._draw_shots(simulation)
         self._draw_legend()
         self._draw_panel(simulation, paused, deploy_kind, selected_soldier, message, selected_mode)
+        if menu_active:
+            self._draw_main_menu(simulation)
+        elif simulation.is_game_over:
+            self._draw_result(simulation)
 
     def hit_button(self, point):
+        for button, rect in self.menu_buttons.items():
+            if rect.collidepoint(point):
+                return button
+        for button, rect in self.result_buttons.items():
+            if rect.collidepoint(point):
+                return button
         if self.start_button.collidepoint(point):
             return "start"
         if self.load_button.collidepoint(point):
@@ -50,6 +62,96 @@ class Renderer:
             if rect.collidepoint(point):
                 return mode
         return None
+
+    def _draw_main_menu(self, simulation):
+        self.menu_buttons = {}
+        veil = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
+        veil.fill((7, 13, 21, 205))
+        self.screen.blit(veil, (0, 0))
+        card = pygame.Rect(104, 92, 1072, 536)
+        self._rounded(card, (20, 34, 47), 22)
+        pygame.draw.rect(self.screen, (62, 91, 103), card, 1, border_radius=22)
+
+        eyebrow = pygame.font.SysFont("segoeui", 14, bold=True)
+        hero = pygame.font.SysFont("segoeui", 42, bold=True)
+        subtitle = pygame.font.SysFont("segoeui", 19)
+        self._text("CENTRO DE MANDO  /  SIMULADOR ESTRATÉGICO", eyebrow,
+                   (106, 216, 187), (154, 145))
+        self._text("DEFENSA", hero, (236, 244, 239), (150, 184))
+        self._text("TÁCTICA", hero, (106, 216, 187), (150, 232))
+        self._text("Planifica tus despliegues. Protege la ruta. Detén el convoy.",
+                   subtitle, (177, 197, 199), (154, 294))
+
+        info = pygame.Rect(682, 145, 414, 244)
+        self._rounded(info, (26, 46, 59), 15)
+        self._text("MISIÓN ACTUAL", self.bold, (232, 240, 234), (712, 171))
+        self._text(self._ellipsize(self.scenario_label, self.font, 350), self.font,
+                   (106, 216, 187), (712, 207))
+        pygame.draw.line(self.screen, (66, 91, 101), (712, 242), (1065, 242), 1)
+        details = (
+            ("01", "Despliega unidades en las torres"),
+            ("02", "Elige rutas y medios de transporte"),
+            ("03", "Impide que el convoy alcance la salida"),
+        )
+        for i, (number, label) in enumerate(details):
+            y = 264 + i * 38
+            self._text(number, eyebrow, (250, 196, 106), (715, y))
+            self._text(label, self.small, (199, 214, 213), (752, y + 1))
+
+        stats = f"{len(simulation.towers)} torres  ·  {len(simulation.maze.vertices)} nodos  ·  {len(simulation.convoy.machines)} máquinas"
+        self._text(stats, self.small, (139, 164, 171), (154, 359))
+        buttons = (
+            ("menu_start", pygame.Rect(154, 465, 272, 58), "INICIAR MISIÓN", (55, 129, 111)),
+            ("menu_load", pygame.Rect(444, 465, 250, 58), "ELEGIR ESCENARIO", (39, 65, 78)),
+            ("menu_quit", pygame.Rect(712, 465, 165, 58), "SALIR", (39, 65, 78)),
+        )
+        for name, rect, label, fill in buttons:
+            self.menu_buttons[name] = rect
+            self._rounded(rect, fill, 10)
+            pygame.draw.rect(self.screen, (87, 133, 131), rect, 1, border_radius=10)
+            caption = self.bold.render(label, True, (237, 245, 239))
+            self.screen.blit(caption, caption.get_rect(center=rect.center))
+        self._text("Espacio pausa la partida  ·  Esc cancela la selección", self.small,
+                   (139, 164, 171), (154, 558))
+
+    def _draw_result(self, simulation):
+        self.result_buttons = {}
+        veil = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
+        veil.fill((5, 10, 17, 190))
+        self.screen.blit(veil, (0, 0))
+        card = pygame.Rect(326, 192, 628, 336)
+        self._rounded(card, (22, 38, 51), 20)
+        pygame.draw.rect(self.screen, (72, 119, 111), card, 2, border_radius=20)
+
+        won = simulation.result in ("win_elimination", "win_resistance")
+        accent = (106, 216, 171) if won else (255, 145, 125)
+        title = "¡MISIÓN COMPLETADA!" if won else "EL CONVOY ESCAPÓ"
+        headline = pygame.font.SysFont("segoeui", 31, bold=True)
+        body = pygame.font.SysFont("segoeui", 17)
+        self._text(title, headline, accent, (card.x + 42, card.y + 39))
+        descriptions = {
+            "win_elimination": "Convoy neutralizado. La ruta está a salvo.",
+            "win_resistance": "Resististe hasta el final del tiempo límite.",
+            "lose": "El convoy alcanzó la salida. Reorganiza tu defensa.",
+        }
+        self._text(descriptions.get(simulation.result, "La partida ha terminado."), body,
+                   (202, 216, 215), (card.x + 44, card.y + 102))
+        self._text(f"Tiempo de misión: {simulation.current_time:.1f} s", self.small,
+                   (143, 169, 174), (card.x + 44, card.y + 140))
+        pygame.draw.line(self.screen, (64, 87, 98), (card.x + 42, card.y + 178),
+                         (card.right - 42, card.y + 178), 1)
+
+        buttons = (
+            ("result_restart", pygame.Rect(card.x + 44, card.y + 220, 260, 54),
+             "JUGAR DE NUEVO", (48, 119, 103)),
+            ("result_menu", pygame.Rect(card.x + 324, card.y + 220, 260, 54),
+             "VOLVER AL MENÚ", (39, 65, 78)),
+        )
+        for name, rect, label, fill in buttons:
+            self.result_buttons[name] = rect
+            self._rounded(rect, fill, 10)
+            caption = self.bold.render(label, True, (237, 245, 239))
+            self.screen.blit(caption, caption.get_rect(center=rect.center))
 
     def hit_map(self, point):
         if self.base_hit and self.base_hit.collidepoint(point):
