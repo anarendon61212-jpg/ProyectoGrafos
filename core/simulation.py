@@ -150,7 +150,8 @@ class Simulation:
                 if soldier.tower is not None:
                     soldier.tower.remove_soldier(soldier)
                 soldier.in_transit = True
-            self.economy.spent += self.helicopter.cost
+            # Funds stay reserved until the whole operation ends.
+            self.economy.reserve_funds(self.helicopter.cost)
             order = HelicopterOrder(
                 soldiers, origin, destination_vertex, flight_time, distribution_legs, return_time
             )
@@ -190,6 +191,9 @@ class Simulation:
                     for soldier in flight.soldiers:
                         soldier.position = self.elevated.vertices[self.base_id]
                         soldier.in_transit = False
+                    # Operation completed: turn the reservation into spending.
+                    self.economy.release_reserved_funds(self.helicopter.cost)
+                    self.economy.spent += self.helicopter.cost
                     flight.status = "finished"
                     self.helicopter_flights.remove(flight)
                     break

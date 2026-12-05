@@ -6,14 +6,16 @@ import pygame
 
 from core.loader import load_scenario
 from core.simulation import Simulation
-from ui import colors, config
-from ui.renderer import Renderer
+from ui import config, theme
+from ui.events import EventWatcher
+from ui.renderer import Renderer, SPEEDS
 
 
 class App:
     def __init__(self, scenario_path=None) -> None:
         pygame.init()
-        self.screen = pygame.display.set_mode((config.SCREEN_WIDTH, config.SCREEN_HEIGHT))
+        self.screen = pygame.display.set_mode((config.SCREEN_WIDTH, config.SCREEN_HEIGHT),
+                                              pygame.SCALED | pygame.RESIZABLE)
         pygame.display.set_caption(config.TITLE)
         self.clock = pygame.time.Clock()
         self.running = True
@@ -24,7 +26,7 @@ class App:
         self.selected_origin_id = None
         self.transport_mode = "walking"
         self.last_selected_by_tower = {}
-        self.message = "Elige una unidad o selecciona un tipo para desplegar."
+        self.message = ""
 
         project_dir = Path(__file__).resolve().parents[1]
         if scenario_path is None:
@@ -36,15 +38,49 @@ class App:
         self.scenario_path = scenario_path.resolve()
         self.scenario_data = load_scenario(self.scenario_path)
         self.simulation = Simulation(self.scenario_data)
-        self.renderer = Renderer(self.screen, self.scenario_path.stem.replace("_", " ").upper())
+        self.renderer = Renderer(self.screen)
+        self.scenarios = [(path.resolve(), self._scenario_title(path))
+                          for path in sorted((project_dir / "data").glob("*.json"))]
+        self.speed = 1
+        self._reset_view_state()
+
+    @staticmethod
+    def _scenario_title(path):
+        try:
+            return load_scenario(path)["metadata"].get("name") or path.stem
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return path.stem
+
+    def _reset_view_state(self):
+        """Clear the log and selection; used whenever a match is (re)built."""
+        self.scenario_name = self.scenario_data["metadata"].get("name") or self.scenario_path.stem
+        self.events = []
+        self.watcher = EventWatcher(self.simulation)
+        self.selected_soldier = None
+        self.selected_origin_id = None
+        self.deploy_kind = None
+        self.transport_mode = "walking"
+        self.paused = True
+        self.last_selected_by_tower.clear()
+
+    def _log(self, message, color=theme.TEXT):
+        self.events.append((self.simulation.current_time, message, color))
+        del self.events[:-50]
+
+    def _poll_events(self):
+        for message, color in self.watcher.poll(self.simulation):
+            self._log(message, color)
 
     def run(self) -> None:
         try:
             while self.running:
                 dt = min(self.clock.tick(config.FPS) / 1000.0, 0.05)
                 self._handle_events()
-                if not self.paused and not self.menu_active:
-                    self.simulation.update(dt)
+                if not self.paused and not self.menu_active and not self.renderer.help_open:
+                    # Same step size at any speed, so the rules behave identically.
+                    for _ in range(self.speed):
+                        self.simulation.update(dt)
+                        self._poll_events()
                     if self.simulation.is_game_over:
                         self.paused = True
                         self.message = {
@@ -83,61 +119,111 @@ class App:
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 self._handle_click(event.pos, pygame.key.get_mods())
             elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_SPACE:
-                    self.paused = not self.paused
-                elif event.key == pygame.K_ESCAPE:
-                    self.deploy_kind = None
-                    self.selected_soldier = None
-                    self.selected_origin_id = None
-                    self.message = "Selección cancelada."
+                self._handle_key(event.key)
+
+    def _handle_key(self, key):
+        if self.renderer.help_open:
+            if key in (pygame.K_ESCAPE, pygame.K_RETURN):
+                self.renderer.help_open = False
+            return
+        if self.menu_active:
+            if key == pygame.K_RETURN:
+                self._handle_action("menu_start")
+            return
+        if key == pygame.K_ESCAPE:
+            self.deploy_kind = None
+            self.selected_soldier = None
+            self.selected_origin_id = None
+            self.message = "Selección cancelada."
+            return
+        if key == pygame.K_TAB:
+            views = ("all", "elevated", "maze")
+            view = self.renderer.map.view
+            self.renderer.map.view = views[(views.index(view) + 1) % len(views)]
+            return
+        action = {pygame.K_SPACE: "start", pygame.K_v: "speed", pygame.K_t: "view_mst",
+                  pygame.K_h: "help", pygame.K_1: "infantry", pygame.K_2: "sniper",
+                  pygame.K_3: "artillery", pygame.K_q: "walking", pygame.K_w: "motorcycle",
+                  pygame.K_e: "helicopter"}.get(key)
+        if action and not self.simulation.is_game_over:
+            self._handle_action(action)
 
     def _handle_click(self, point, modifiers=0) -> None:
         button = self.renderer.hit_button(point)
-        if button == "menu_start":
-            if self.simulation.is_game_over:
-                try:
-                    self._reset_simulation()
-                except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-                    self.message = f"No se pudo reiniciar: {error}"
-                    return
-            self.menu_active = False
-            self.paused = False
-            self.message = "Defensa activa. Elige un tipo de unidad para desplegar."
+        if button:
+            self._handle_action(button)
             return
-        if button == "menu_load":
+        if self.menu_active or self.renderer.help_open or self.simulation.is_game_over:
+            return
+        vertex_id = self.renderer.hit_map(point)
+        if vertex_id is None:
+            return
+        if vertex_id == self.simulation.base_id:
+            vertex_id = "base"
+        if (self.selected_soldier and modifiers & pygame.KMOD_SHIFT
+                and vertex_id == self.selected_origin_id):
+            self._add_selected_soldier(vertex_id)
+            return
+        before = len(self.simulation.transit_order) + len(self.simulation.helicopter_flights)
+        if vertex_id == "base":
+            self._click_base()
+        else:
+            self._click_tower(vertex_id)
+        if len(self.simulation.transit_order) + len(self.simulation.helicopter_flights) > before:
+            self._log(self.message, theme.ACCENT)
+        self._poll_events()
+
+    def _handle_action(self, button) -> None:
+        if button == "help":
+            self.renderer.help_open = True
+            return
+        if button == "help_close":
+            self.renderer.help_open = False
+            return
+        if button.startswith("scenario_"):
+            self._load(self.scenarios[int(button.split("_")[1])][0])
+            return
+        if button == "load_scenario":
             self._choose_scenario()
             return
         if button == "menu_quit":
             self.running = False
             return
-        if button == "result_restart":
-            try:
-                self._reset_simulation()
-            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-                self.message = f"No se pudo reiniciar: {error}"
+        if button == "menu_start":
+            if self.simulation.is_game_over and not self._load(self.scenario_path):
                 return
-            self.paused = False
-            self.message = "Nueva partida iniciada."
+            self.menu_active = False
+            self.paused = True
+            self.message = "Planifica tu defensa y pulsa «Iniciar combate»."
             return
-        if button == "result_menu":
+        if button in ("restart", "result_restart"):
+            if self._load(self.scenario_path):
+                self.message = "Nueva partida. Planifica y pulsa «Iniciar combate»."
+            return
+        if button == "menu":
             self.menu_active = True
             self.paused = True
-            self.deploy_kind = None
-            self.selected_soldier = None
-            self.selected_origin_id = None
-            self.message = "Elige una opción para continuar."
+            self.message = ""
             return
-        if self.menu_active or self.simulation.is_game_over:
+        if button.startswith("tab_"):
+            self.renderer.tab = button[4:]
+            return
+        if button == "view_mst":
+            self.renderer.map.show_mst = not self.renderer.map.show_mst
+            return
+        if button.startswith("view_"):
+            self.renderer.map.view = button[5:]
+            return
+        if button == "speed":
+            self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)]
+            return
+        if self.simulation.is_game_over:
             return
         if button == "start":
             self.paused = not self.paused
             return
-        if button == "load_scenario":
-            self._choose_scenario()
-            return
         if button in ("walking", "motorcycle", "helicopter"):
             self.transport_mode = button
-            self.renderer.selected_mode = button
             self.message = {
                 "walking": "A pie: un soldado por orden.",
                 "motorcycle": "Moto: dos plazas. Shift+clic en el origen agrega el segundo soldado.",
@@ -153,19 +239,6 @@ class App:
             self.selected_origin_id = None
             names = {"infantry": "Infantería", "sniper": "Francotirador", "artillery": "Artillería"}
             self.message = f"{names[button]}: clic en una torre para desplegar."
-            return
-
-        vertex_id = self.renderer.hit_map(point)
-        if vertex_id is None:
-            return
-        if (self.selected_soldier and modifiers & pygame.KMOD_SHIFT
-                and vertex_id == self.selected_origin_id):
-            self._add_selected_soldier(vertex_id)
-            return
-        if vertex_id == "base":
-            self._click_base()
-            return
-        self._click_tower(vertex_id)
 
     def _choose_scenario(self):
         try:
@@ -179,33 +252,25 @@ class App:
                 filetypes=(("Escenarios JSON", "*.json"), ("Todos los archivos", "*.*")),
             )
             root.destroy()
-            if not filename:
-                return
-            scenario = load_scenario(filename)
-            self.scenario_path = Path(filename).resolve()
-            self.scenario_data = scenario
-            self.simulation = Simulation(scenario)
-            self.renderer.scenario_label = Path(filename).stem.replace("_", " ").upper()
-            self.selected_soldier = None
-            self.selected_origin_id = None
-            self.last_selected_by_tower.clear()
-            self.deploy_kind = None
-            self.transport_mode = "walking"
-            self.paused = True
-            self.message = "Escenario cargado. Pulsa reanudar para comenzar."
+            if filename:
+                self._load(Path(filename))
+        except (ImportError, RuntimeError, OSError) as error:
+            self.message = f"No se pudo abrir el selector de archivos: {error}"
+
+    def _load(self, path):
+        """(Re)load source data so graph mutations from a match do not persist."""
+        try:
+            scenario = load_scenario(path)
+            simulation = Simulation(scenario)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             self.message = f"No se pudo cargar el JSON: {error}"
-
-    def _reset_simulation(self):
-        """Reload source data so graph mutations from the last match do not persist."""
-        self.scenario_data = load_scenario(self.scenario_path)
-        self.simulation = Simulation(self.scenario_data)
-        self.deploy_kind = None
-        self.selected_soldier = None
-        self.selected_origin_id = None
-        self.last_selected_by_tower.clear()
-        self.transport_mode = "walking"
-        self.renderer.selected_mode = "walking"
+            return False
+        self.scenario_path = Path(path).resolve()
+        self.scenario_data = scenario
+        self.simulation = simulation
+        self._reset_view_state()
+        self.message = "Escenario cargado."
+        return True
 
     def _add_selected_soldier(self, vertex_id):
         selected = self.selected_soldier if isinstance(self.selected_soldier, list) else [self.selected_soldier]
@@ -349,13 +414,5 @@ class App:
             self.message = "Nodo de paso: selecciona una torre o la base."
 
     def _draw(self) -> None:
-        self.renderer.draw(
-            self.simulation,
-            self.paused,
-            self.deploy_kind,
-            self.selected_soldier,
-            self.message,
-            self.transport_mode,
-            self.menu_active,
-        )
+        self.renderer.draw(self)
         pygame.display.flip()
