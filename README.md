@@ -44,15 +44,19 @@ La ruta inicial cruza la fila central desde C1 hasta C6. Despliega artillería e
 
 ## Controles
 
-- Pulsa **PAUSAR/REANUDAR** para detener o continuar el reloj lógico.
-- Selecciona Infantería, Francotirador o Artillería y haz clic en una torre para comprar y enviar una unidad a pie.
-- Para agrupar en moto o helicóptero, elige primero el transporte, selecciona una unidad y usa `Shift`+clic en el mismo origen para agregar pasajeros (hasta dos en moto y cuatro en helicóptero). Luego haz clic en el destino.
-- Para comprar un grupo desde la base, elige MOTO o HELI antes de seleccionar el tipo y destino. La primera unidad queda preparada; `Shift`+clic en BASE agrega pasajeros y un clic final en el destino envía el grupo.
-- Elige **A PIE**, **MOTO** o **HELI** y haz clic en un vértice de destino. El modo a pie requiere un soldado; la moto acepta uno o dos; el helicóptero hasta cuatro.
-- Pulsa `Escape` para cancelar una selección. Usa **JSON** para cargar un escenario diferente.
-- Las motos son unidades finitas configuradas por vértice en `motorcycles` dentro del JSON. Debe haber una moto disponible en el origen; viaja con la orden y queda en el destino. La interfaz marca `M0` cuando una base o torre no tiene motos.
+La partida comienza en pausa para planificar; pulsa **Iniciar combate**.
 
-La leyenda distingue el radio de vigilancia de cada torre, los corredores cubiertos y el peligro de ataque real. También muestra la red elevada, las rutas y los tramos terrestres activos; las motos aparecen junto a la posición donde están disponibles.
+| Acción | Control |
+|---|---|
+| Reclutar infantería, francotirador o artillería | `1`, `2`, `3` y clic en una torre |
+| Transporte a pie, moto o helicóptero | `Q`, `W`, `E` |
+| Mover soldados | Clic en el origen y luego en el destino |
+| Agregar pasajeros | `Shift`+clic en el mismo origen |
+| Pausar / velocidad | `Espacio` / `V` |
+| Cambiar capa / ver árbol MST | `Tab` / `T` |
+| Ayuda / cancelar selección | `H` / `Esc` |
+
+Pasa el ratón sobre torres y aristas para ver ocupación, alcances, tiempos y peligro. La pestaña **Análisis** muestra el árbol mínimo, las torres elegidas y la ruta del convoy; la **bitácora** explica cada cambio. Las motos disponibles se indican como `Moto xN`.
 
 ## Documentación
 
