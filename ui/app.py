@@ -33,9 +33,10 @@ class App:
             scenario_path = Path(scenario_path)
             if not scenario_path.is_absolute():
                 scenario_path = project_dir / scenario_path
-        self.scenario_data = load_scenario(scenario_path)
+        self.scenario_path = scenario_path.resolve()
+        self.scenario_data = load_scenario(self.scenario_path)
         self.simulation = Simulation(self.scenario_data)
-        self.renderer = Renderer(self.screen, scenario_path.stem.replace("_", " ").upper())
+        self.renderer = Renderer(self.screen, self.scenario_path.stem.replace("_", " ").upper())
 
     def run(self) -> None:
         try:
@@ -93,6 +94,12 @@ class App:
     def _handle_click(self, point, modifiers=0) -> None:
         button = self.renderer.hit_button(point)
         if button == "menu_start":
+            if self.simulation.is_game_over:
+                try:
+                    self._reset_simulation()
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                    self.message = f"No se pudo reiniciar: {error}"
+                    return
             self.menu_active = False
             self.paused = False
             self.message = "Defensa activa. Elige un tipo de unidad para desplegar."
@@ -104,15 +111,15 @@ class App:
             self.running = False
             return
         if button == "result_restart":
-            self.simulation = Simulation(self.scenario_data)
+            try:
+                self._reset_simulation()
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+                self.message = f"No se pudo reiniciar: {error}"
+                return
             self.paused = False
-            self.deploy_kind = None
-            self.selected_soldier = None
-            self.selected_origin_id = None
             self.message = "Nueva partida iniciada."
             return
         if button == "result_menu":
-            self.simulation = Simulation(self.scenario_data)
             self.menu_active = True
             self.paused = True
             self.deploy_kind = None
@@ -175,6 +182,7 @@ class App:
             if not filename:
                 return
             scenario = load_scenario(filename)
+            self.scenario_path = Path(filename).resolve()
             self.scenario_data = scenario
             self.simulation = Simulation(scenario)
             self.renderer.scenario_label = Path(filename).stem.replace("_", " ").upper()
@@ -187,6 +195,17 @@ class App:
             self.message = "Escenario cargado. Pulsa reanudar para comenzar."
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             self.message = f"No se pudo cargar el JSON: {error}"
+
+    def _reset_simulation(self):
+        """Reload source data so graph mutations from the last match do not persist."""
+        self.scenario_data = load_scenario(self.scenario_path)
+        self.simulation = Simulation(self.scenario_data)
+        self.deploy_kind = None
+        self.selected_soldier = None
+        self.selected_origin_id = None
+        self.last_selected_by_tower.clear()
+        self.transport_mode = "walking"
+        self.renderer.selected_mode = "walking"
 
     def _add_selected_soldier(self, vertex_id):
         selected = self.selected_soldier if isinstance(self.selected_soldier, list) else [self.selected_soldier]

@@ -245,12 +245,10 @@ class Simulation:
                         self._finish_transport(order)
                         break
                 edge = order.route[0]
-                if not edge.enabled:
-                    # If another motorcycle collapses this bridge while the
-                    # order is crossing it, return the unit to the last node
-                    # reached and calculate a route that avoids the bridge.
-                    # New orders are already filtered by Graph.get_neighbors.
-                    order.progress = 0.0
+                if not edge.enabled and order.progress <= 0.0:
+                    # An order that has not entered a closed bridge must find
+                    # another route (or wait for the bridge to be rebuilt).
+                    # Orders already on the segment are allowed to finish it.
                     self._reroute_transport(order)
                     if order.status == "waiting" or not order.route:
                         break
@@ -268,12 +266,10 @@ class Simulation:
                 order.progress = 0.0
                 order.current_vertex = edge.v if edge.u is order.current_vertex else edge.u
                 order.route.pop(0)
-                if order.mode == "motorcycle" and edge.is_bridge:
-                    # Bridge resistance models carried load: each rider on
-                    # the motorcycle consumes one resistance point per bridge
-                    # crossing. A two-soldier motorcycle therefore causes
-                    # visible damage twice as fast as a single-rider trip.
-                    edge.current_resistance = max(0, edge.current_resistance - len(order.soldiers))
+                if order.mode == "motorcycle" and edge.is_bridge and edge.enabled:
+                    # The bridge is worn by each motorcycle that completes a
+                    # crossing, regardless of how many soldiers it carries.
+                    edge.current_resistance = max(0, edge.current_resistance - 1)
                     if edge.current_resistance <= 0:
                         edge.enabled = False
                         edge.rebuild_at = self.current_time + edge.rebuild_time
