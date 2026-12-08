@@ -9,6 +9,7 @@ def plan_distribution(soldiers, destination, towers):
     current = destination
     unvisited = list(towers)
     while remaining and unvisited:
+        # Reorder the remaining towers after each drop-off.
         unvisited.sort(key=lambda tower: (
             math.hypot(tower.vertex.x - current.x, tower.vertex.y - current.y),
             str(tower.id),

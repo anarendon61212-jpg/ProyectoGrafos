@@ -14,6 +14,7 @@ def dijkstra(graph,source_id,weight_fn,target_id=None):
     heap=[(0.0,source_id)]
     while heap:
         d, u = heapq.heappop(heap)
+        # Skip older heap entries after the vertex has been settled.
         if u in visited:
             continue
         visited.add(u)

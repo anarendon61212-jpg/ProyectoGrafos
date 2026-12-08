@@ -77,7 +77,7 @@ class App:
                 dt = min(self.clock.tick(config.FPS) / 1000.0, 0.05)
                 self._handle_events()
                 if not self.paused and not self.menu_active and not self.renderer.help_open:
-                    # Same step size at any speed, so the rules behave identically.
+                    # Higher speeds run more simulation updates per frame.
                     for _ in range(self.speed):
                         self.simulation.update(dt)
                         self._poll_events()

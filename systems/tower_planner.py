@@ -45,6 +45,7 @@ def plan_towers(
             if dist_on_tree == float("inf"):
                 continue
 
+            # Favor new coverage and discount it by travel time on the tree.
             score = covered_now / (1.0 + dist_on_tree / D0)
             if score <= 0:
                 continue
