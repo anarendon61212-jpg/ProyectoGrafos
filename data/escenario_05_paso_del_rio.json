@@ -1,0 +1,51 @@
+{
+  "metadata": {"name": "Escenario 05 - Paso del r\u00edo", "description": "Tres torres vigilan dos rutas del convoy. Un puente fr?gil y un desv?o terrestre permiten ensayar el cierre y la reapertura.", "version": "1.0"},
+  "params": {"max_time": 300, "D0": 12, "helicopter_speed": 35, "helicopter_cost": 220, "helicopter_max_uses": 4, "alpha": 1.4, "beta": 0.18, "tower_height": 12, "budget": 2700, "K": 3},
+  "motorcycles": {"B1": 2, "T1": 1},
+  "elevated_graph": {
+    "vertices": [
+      {"id": "B1", "x": 42, "y": 91, "type": "Base"},
+      {"id": "J1", "x": 87, "y": 92, "type": "Transit"},
+      {"id": "T1", "x": 133, "y": 138, "type": "Candidate", "vigilance_radius": 49},
+      {"id": "T2", "x": 194, "y": 206, "type": "Candidate", "vigilance_radius": 54},
+      {"id": "T3", "x": 253, "y": 103, "type": "Candidate", "vigilance_radius": 46},
+      {"id": "J2", "x": 115, "y": 205, "type": "Transit"},
+      {"id": "H1", "x": 260, "y": 205, "type": "Heliport"},
+      {"id": "X1", "x": 65, "y": 283, "type": "Candidate", "vigilance_radius": 32}
+    ],
+    "edges": [
+      {"id": "e01", "u": "B1", "v": "J1", "walking_time": 4, "motorcycle_time": 1.5},
+      {"id": "puente_rio", "u": "J1", "v": "T1", "walking_time": 3, "motorcycle_time": 1, "is_bridge": true, "max_resistance": 1, "rebuild_time": 12, "rebuild_workers": 1},
+      {"id": "e03", "u": "B1", "v": "J2", "walking_time": 9, "motorcycle_time": 4},
+      {"id": "e04", "u": "J2", "v": "T1", "walking_time": 6, "motorcycle_time": 3},
+      {"id": "e05", "u": "J2", "v": "T2", "walking_time": 6, "motorcycle_time": 2.5},
+      {"id": "e06", "u": "T1", "v": "T3", "walking_time": 10, "motorcycle_time": 4},
+      {"id": "e07", "u": "T2", "v": "H1", "walking_time": 6, "motorcycle_time": 2, "is_bridge": true, "max_resistance": 2, "rebuild_time": 15, "rebuild_workers": 2},
+      {"id": "e08", "u": "H1", "v": "T3", "walking_time": 7, "motorcycle_time": 3}
+    ]
+  },
+  "maze_graph": {
+    "vertices": [
+      {"id": "IN", "x": 35, "y": 123, "is_entry": true},
+      {"id": "A1", "x": 95, "y": 123},
+      {"id": "A2", "x": 166, "y": 123},
+      {"id": "A3", "x": 229, "y": 123},
+      {"id": "OUT", "x": 300, "y": 123, "is_exit": true},
+      {"id": "S1", "x": 95, "y": 231},
+      {"id": "S2", "x": 167, "y": 231},
+      {"id": "S3", "x": 230, "y": 231}
+    ],
+    "edges": [
+      {"id": "r01", "u": "IN", "v": "A1", "length": 60.0, "speed": 3},
+      {"id": "r02", "u": "A1", "v": "A2", "length": 71.0, "speed": 4},
+      {"id": "r03", "u": "A2", "v": "A3", "length": 63.0, "speed": 4},
+      {"id": "r04", "u": "A3", "v": "OUT", "length": 71.0, "speed": 4},
+      {"id": "r05", "u": "A1", "v": "S1", "length": 108.0, "speed": 5},
+      {"id": "r06", "u": "S1", "v": "S2", "length": 72.0, "speed": 5},
+      {"id": "r07", "u": "S2", "v": "S3", "length": 63.0, "speed": 5},
+      {"id": "r08", "u": "S3", "v": "OUT", "length": 128.7, "speed": 5},
+      {"id": "r09", "u": "A2", "v": "S2", "length": 108.0, "speed": 5}
+    ]
+  },
+  "convoy": {"tanks": 2, "trucks": 2, "robot_soldiers": 3}
+}
