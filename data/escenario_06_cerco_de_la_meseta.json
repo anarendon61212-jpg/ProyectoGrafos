@@ -1,0 +1,72 @@
+{
+  "metadata": {"name": "Escenario 06 - Cerco de la meseta", "description": "Tres corredores y cinco candidatos. Refuerza torres con vuelos de cuatro pasajeros y usa los cruces del laberinto para estudiar el peligro.", "version": "1.0"},
+  "params": {"max_time": 300, "D0": 12, "helicopter_speed": 35, "helicopter_cost": 220, "helicopter_max_uses": 4, "alpha": 1.1, "beta": 0.2, "tower_height": 13, "budget": 4200, "K": 4},
+  "motorcycles": {"B1": 2, "T1": 1, "H1": 1},
+  "elevated_graph": {
+    "vertices": [
+      {"id": "B1", "x": 44, "y": 159, "type": "Base"},
+      {"id": "J1", "x": 94, "y": 157, "type": "Transit"},
+      {"id": "T1", "x": 147, "y": 112, "type": "Candidate", "vigilance_radius": 61},
+      {"id": "T2", "x": 159, "y": 229, "type": "Candidate", "vigilance_radius": 58},
+      {"id": "T3", "x": 248, "y": 192, "type": "Candidate", "vigilance_radius": 56},
+      {"id": "T4", "x": 292, "y": 97, "type": "Candidate", "vigilance_radius": 64},
+      {"id": "T5", "x": 300, "y": 286, "type": "Candidate", "vigilance_radius": 66},
+      {"id": "H1", "x": 212, "y": 250, "type": "Heliport"},
+      {"id": "J2", "x": 232, "y": 114, "type": "Transit"}
+    ],
+    "edges": [
+      {"id": "e01", "u": "B1", "v": "J1", "walking_time": 4, "motorcycle_time": 1.5},
+      {"id": "paso_norte", "u": "J1", "v": "T1", "walking_time": 4, "motorcycle_time": 1.5, "is_bridge": true, "max_resistance": 2, "rebuild_time": 14, "rebuild_workers": 2},
+      {"id": "paso_sur", "u": "J1", "v": "T2", "walking_time": 6, "motorcycle_time": 3, "is_bridge": true, "max_resistance": 2, "rebuild_time": 18, "rebuild_workers": 2},
+      {"id": "e04", "u": "T1", "v": "J2", "walking_time": 7, "motorcycle_time": 3},
+      {"id": "e05", "u": "J2", "v": "T4", "walking_time": 5, "motorcycle_time": 2},
+      {"id": "e06", "u": "T2", "v": "H1", "walking_time": 5, "motorcycle_time": 2},
+      {"id": "e07", "u": "H1", "v": "T5", "walking_time": 6, "motorcycle_time": 2.5},
+      {"id": "puente_central", "u": "H1", "v": "T3", "walking_time": 4, "motorcycle_time": 1.5, "is_bridge": true, "max_resistance": 1, "rebuild_time": 15, "rebuild_workers": 1},
+      {"id": "e09", "u": "J2", "v": "T3", "walking_time": 6, "motorcycle_time": 2.5},
+      {"id": "e10", "u": "T3", "v": "T4", "walking_time": 8, "motorcycle_time": 3.5},
+      {"id": "e11", "u": "T3", "v": "T5", "walking_time": 8, "motorcycle_time": 3.5},
+      {"id": "e12", "u": "T1", "v": "T2", "walking_time": 11, "motorcycle_time": 5}
+    ]
+  },
+  "maze_graph": {
+    "vertices": [
+      {"id": "IN", "x": 35, "y": 190, "is_entry": true},
+      {"id": "C1", "x": 88, "y": 190},
+      {"id": "C2", "x": 158, "y": 190},
+      {"id": "C3", "x": 228, "y": 190},
+      {"id": "C4", "x": 298, "y": 190},
+      {"id": "OUT", "x": 375, "y": 190, "is_exit": true},
+      {"id": "N1", "x": 88, "y": 80},
+      {"id": "N2", "x": 166, "y": 80},
+      {"id": "N3", "x": 244, "y": 80},
+      {"id": "N4", "x": 320, "y": 80},
+      {"id": "S1", "x": 88, "y": 301},
+      {"id": "S2", "x": 166, "y": 301},
+      {"id": "S3", "x": 244, "y": 301},
+      {"id": "S4", "x": 320, "y": 301}
+    ],
+    "edges": [
+      {"id": "c01", "u": "IN", "v": "C1", "length": 53.0, "speed": 4},
+      {"id": "c02", "u": "C1", "v": "C2", "length": 70.0, "speed": 5},
+      {"id": "c03", "u": "C2", "v": "C3", "length": 70.0, "speed": 5},
+      {"id": "c04", "u": "C3", "v": "C4", "length": 70.0, "speed": 5},
+      {"id": "c05", "u": "C4", "v": "OUT", "length": 77.0, "speed": 5},
+      {"id": "n01", "u": "C1", "v": "N1", "length": 110.0, "speed": 6},
+      {"id": "n02", "u": "N1", "v": "N2", "length": 78.0, "speed": 6},
+      {"id": "n03", "u": "N2", "v": "N3", "length": 78.0, "speed": 6},
+      {"id": "n04", "u": "N3", "v": "N4", "length": 76.0, "speed": 6},
+      {"id": "n05", "u": "N4", "v": "OUT", "length": 122.98, "speed": 6},
+      {"id": "s01", "u": "C1", "v": "S1", "length": 111.0, "speed": 6},
+      {"id": "s02", "u": "S1", "v": "S2", "length": 78.0, "speed": 6},
+      {"id": "s03", "u": "S2", "v": "S3", "length": 78.0, "speed": 6},
+      {"id": "s04", "u": "S3", "v": "S4", "length": 76.0, "speed": 6},
+      {"id": "s05", "u": "S4", "v": "OUT", "length": 123.88, "speed": 6},
+      {"id": "d01", "u": "C2", "v": "N3", "length": 139.63, "speed": 6},
+      {"id": "d02", "u": "C2", "v": "S3", "length": 140.42, "speed": 6},
+      {"id": "d03", "u": "S2", "v": "C3", "length": 127.14, "speed": 6},
+      {"id": "d04", "u": "N3", "v": "C4", "length": 122.54, "speed": 6}
+    ]
+  },
+  "convoy": {"tanks": 4, "trucks": 4, "robot_soldiers": 5}
+}
