@@ -191,6 +191,7 @@ class MapView:
             for a, b in zip(ids, ids[1:]):
                 pygame.draw.line(self.screen, theme.GOLD, self.high(sim.elevated.vertices[a]),
                                  self.high(sim.elevated.vertices[b]), 6)
+        # Show the estimate before the player confirms the order.
         w.chip(self.screen, f"{seconds:.1f} s", (end[0], end[1] + 28), theme.GOLD)
 
     def _elevated(self, sim, selected, mode, hovered, ticks):

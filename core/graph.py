@@ -107,10 +107,12 @@ class Graph:
 
         self.edges[edge.id] = edge
 
+        # Both endpoints share the same edge and its availability state.
         self.adjacency[edge.u.id].append(edge)
         self.adjacency[edge.v.id].append(edge)
 
     def get_neighbors(self, vertex_id):
+        # Closed edges remain stored but are excluded from path searches.
         neighbors = []
 
         for edge in self.adjacency[vertex_id]:

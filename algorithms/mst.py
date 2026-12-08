@@ -10,6 +10,7 @@ def kruskal_mst(graph, base_id, weight_fn):
         if origin_in_component and destination_in_component and edge.enabled:
             candidate_edges.append(edge)
 
+    # Edge IDs make the selection deterministic when weights are equal.
     candidate_edges.sort(key=lambda edge: (weight_fn(edge), edge.id))
     parent = {}
     for vertex_id in component:

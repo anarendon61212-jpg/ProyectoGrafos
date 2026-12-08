@@ -132,6 +132,7 @@ class Simulation:
             if self.economy.available < self.helicopter.cost:
                 raise ValueError("No hay presupuesto para el helicóptero.")
 
+            # Plan every stop before reserving slots for incoming passengers.
             reservations = plan_distribution(soldiers, destination_vertex, self.towers)
             current_position = destination_vertex
             distribution_legs = []
@@ -170,6 +171,7 @@ class Simulation:
 
         self._update_bridges()
         self._update_soldiers(dt)
+        # Resolve attacks before checking whether the convoy reaches the exit.
         self._update_combat(dt)
         self._update_convoy(dt)
         self._update_helicopter_flights(dt)
@@ -364,6 +366,7 @@ class Simulation:
                     if not alive:
                         continue
                     soldier.last_shot_at = self.current_time
+                    # The machines share a position, so every survivor is in range.
                     if soldier.kind == "artillery":
                         for target in alive:
                             self._damage_machine(target, damage, (cx, cy))
@@ -443,6 +446,7 @@ class Simulation:
                 goes_back = True
                 
             if goes_back:
+                # Try an alternative before accepting an immediate return.
                 first_edge.enabled = False
                 dist_alt, prev_alt = dijkstra(self.maze, self.convoy.current_vertex, weight_fn, self.exit_id)
                 if dist_alt[self.exit_id] != float("inf"):
